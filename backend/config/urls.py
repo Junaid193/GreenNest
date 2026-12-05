@@ -1,11 +1,9 @@
 from django.contrib import admin
 from django.urls import path, include
-from rest_framework_simplejwt.views import (
-    TokenObtainPairView,
-    TokenRefreshView,
-)
+from rest_framework_simplejwt.views import TokenRefreshView
 
 from accounts import views
+from accounts.views import GreenNestTokenObtainPairView
 
 urlpatterns = [
     path('', views.home, name='home'),
@@ -16,11 +14,17 @@ urlpatterns = [
     path('api/categories/', include('categories.urls')),
     path('api/auth/', include('accounts.urls')),
     path('api/cart/', include('cart.urls')),
+    path('api/wishlist/', include('wishlist.urls')),
+    path('api/addresses/', include('addresses.urls')),
+    path('api/sellers/', include('sellers.urls')),
+    path('api/admin/', include('sellers.admin_urls')),
+    path('api/orders/', include('orders.urls')),
+    path('api/reviews/', include('reviews.urls')),
 
     # JWT Authentication
     path(
         'api/auth/login/',
-        TokenObtainPairView.as_view(),
+        GreenNestTokenObtainPairView.as_view(),
         name='token_obtain_pair'
     ),
 

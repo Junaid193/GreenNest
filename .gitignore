@@ -40,3 +40,27 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Python temporary files
+*.pyc
+*.pyo
+
+# Django local files
+*.sqlite3
+static/
+
+# Vite
+.vite/
+
+# Build and temporary files
+*.tmp
+*.bak
+
+# Environment files
+.env.local
+.env.development.local
+.env.production.local
+.env.test.local
+
+# Windows
+Desktop.ini

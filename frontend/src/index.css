@@ -1,0 +1,28 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Playfair Display", Georgia, Cambria, serif;
+
+  --color-forest: #234B35;
+  --color-forest-dark: #193827;
+  --color-sage: #A8BFA5;
+  --color-cream: #F8F7F1;
+  --color-cream-dark: #EFECE2;
+  --color-terracotta: #C98260;
+  --color-terracotta-dark: #B56F4D;
+  --color-ink: #1A2E22;
+  --color-muted: #5C6B62;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-cream);
+    color: var(--color-ink);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-serif);
+  }
+}

@@ -13,9 +13,11 @@ class ProductAdmin(admin.ModelAdmin):
     list_display = (
         'name',
         'category',
+        'seller',
         'price',
         'discount_price',
         'stock_quantity',
+        'approval_status',
         'is_active',
         'is_featured',
     )
@@ -24,6 +26,7 @@ class ProductAdmin(admin.ModelAdmin):
 
     list_filter = (
         'category',
+        'approval_status',
         'sunlight',
         'suitability',
         'is_active',
