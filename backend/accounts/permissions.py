@@ -10,7 +10,7 @@ class IsAdminRole(BasePermission):
         return bool(
             request.user
             and request.user.is_authenticated
-            and (request.user.role == User.Role.ADMIN or request.user.is_superuser)
+            and request.user.role == User.Role.ADMIN
         )
 
 

@@ -1,4 +1,7 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+
+from accounts.validators import validate_mobile_number
 from .models import Order, OrderItem, Payment, SellerSubOrder
 
 
@@ -122,6 +125,15 @@ class CheckoutCreateSerializer(serializers.Serializer):
         default=Order.PaymentMethod.COD,
     )
     idempotency_key = serializers.CharField(max_length=64, required=False, allow_blank=True, default='')
+    contact_phone_number = serializers.CharField(max_length=20, required=False, allow_blank=True, default='')
+
+    def validate_contact_phone_number(self, value):
+        if not (value or '').strip():
+            return ''
+        try:
+            return validate_mobile_number(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages[0]) from exc
 
 
 class RazorpayVerifySerializer(serializers.Serializer):

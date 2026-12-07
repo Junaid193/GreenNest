@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Briefcase, Home, MapPin } from 'lucide-react';
+import { validateMobileNumber } from '../../utils/formatters';
 import SmartAddressMap from './SmartAddressMap';
 
 const ADDRESS_TYPES = [
@@ -56,9 +57,11 @@ export default function AddressForm({
   const [form, setForm] = useState(() =>
     buildInitialForm(initialAddress, defaultName, defaultPhone)
   );
+  const [validationError, setValidationError] = useState('');
 
   useEffect(() => {
     setForm(buildInitialForm(initialAddress, defaultName, defaultPhone));
+    setValidationError('');
   }, [initialAddress, defaultName, defaultPhone]);
 
   const handleFieldChange = (field) => (e) => {
@@ -88,10 +91,17 @@ export default function AddressForm({
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    setValidationError('');
+
+    const phoneCheck = validateMobileNumber(form.phone_number);
+    if (!phoneCheck.valid) {
+      setValidationError(phoneCheck.error);
+      return;
+    }
 
     const payload = {
       full_name: form.full_name.trim(),
-      phone_number: form.phone_number.trim(),
+      phone_number: phoneCheck.normalized,
       house_number: form.house_number.trim(),
       road_name: form.road_name.trim(),
       landmark: form.landmark.trim(),
@@ -127,12 +137,12 @@ export default function AddressForm({
         onReverseGeocode={handleReverseGeocode}
       />
 
-      {error && (
+      {(validationError || error) && (
         <div
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
         >
-          {error}
+          {validationError || error}
         </div>
       )}
 
@@ -155,13 +165,13 @@ export default function AddressForm({
 
         <div>
           <label htmlFor="addr-phone" className={labelClass}>
-            Phone Number *
+            Mobile Number *
           </label>
           <input
             id="addr-phone"
             type="tel"
             required
-            maxLength={15}
+            maxLength={20}
             value={form.phone_number}
             onChange={handleFieldChange('phone_number')}
             placeholder="+91 9876543210"

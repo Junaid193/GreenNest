@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { CreditCard, MapPin, Plus, RefreshCw, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
+import { CreditCard, MapPin, Phone, Plus, RefreshCw, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { addressService } from '../api/addressService';
 import { ordersService } from '../api/ordersService';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import EmptyState from '../components/common/EmptyState';
-import { formatPrice, parseApiError } from '../utils/formatters';
+import { formatPrice, parseApiError, validateMobileNumber } from '../utils/formatters';
 
 function loadRazorpayScript() {
   return new Promise((resolve) => {
@@ -29,12 +29,13 @@ function generateAttemptKey() {
 }
 
 export default function CheckoutPage() {
-  const { user } = useAuth();
+  const { user, refreshProfile } = useAuth();
   const { items, fetchCart } = useCart();
   const navigate = useNavigate();
 
   const [addresses, setAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState(null);
+  const [contactPhone, setContactPhone] = useState(() => user?.phone_number || '');
   const [preview, setPreview] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('COD');
   const [razorpayEnabled, setRazorpayEnabled] = useState(true);
@@ -47,6 +48,14 @@ export default function CheckoutPage() {
 
   const codKeyRef = useRef(generateAttemptKey());
   const razorpayKeyRef = useRef(generateAttemptKey());
+
+  const hasValidProfilePhone = validateMobileNumber(user?.phone_number || '').valid;
+
+  useEffect(() => {
+    if (user?.phone_number && !contactPhone) {
+      setContactPhone(user.phone_number);
+    }
+  }, [user?.phone_number, contactPhone]);
 
   useEffect(() => {
     let active = true;
@@ -98,7 +107,7 @@ export default function CheckoutPage() {
       prefill: {
         name: selectedAddr?.full_name || user?.username || '',
         email: user?.email || '',
-        contact: selectedAddr?.phone_number || user?.phone_number || '',
+        contact: selectedAddr?.phone_number || contactPhone || user?.phone_number || '',
       },
       theme: { color: '#234B35' },
       handler: async (response) => {
@@ -110,7 +119,7 @@ export default function CheckoutPage() {
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_signature: response.razorpay_signature,
           });
-          await fetchCart();
+          await Promise.all([fetchCart(), refreshProfile()]);
           navigate(`/orders/${verified.order.order_number}`, {
             replace: true,
             state: { justPlaced: true },
@@ -157,15 +166,34 @@ export default function CheckoutPage() {
       return;
     }
 
+    const activeContactPhone = hasValidProfilePhone ? user.phone_number : contactPhone;
+    const contactCheck = validateMobileNumber(activeContactPhone);
+    if (!contactCheck.valid) {
+      setError(`Mobile number is required for checkout. ${contactCheck.error}`);
+      return;
+    }
+
+    const selectedAddr = addresses.find((a) => a.id === selectedAddressId);
+    const addrPhoneCheck = validateMobileNumber(selectedAddr?.phone_number || '');
+    if (!addrPhoneCheck.valid) {
+      setError('The selected delivery address must include a valid mobile number.');
+      return;
+    }
+
     setSubmitting(true);
     try {
+      const checkoutPhonePayload = !hasValidProfilePhone
+        ? { contact_phone_number: contactCheck.normalized }
+        : {};
+
       if (paymentMethod === 'COD') {
         const res = await ordersService.placeOrder({
           address_id: selectedAddressId,
           payment_method: 'COD',
           idempotency_key: codKeyRef.current,
+          ...checkoutPhonePayload,
         });
-        await fetchCart();
+        await Promise.all([fetchCart(), refreshProfile()]);
         navigate(`/orders/${res.order.order_number}`, {
           replace: true,
           state: { justPlaced: true },
@@ -181,6 +209,7 @@ export default function CheckoutPage() {
       const rzpRes = await ordersService.createRazorpayOrder({
         address_id: selectedAddressId,
         idempotency_key: razorpayKeyRef.current,
+        ...checkoutPhonePayload,
       });
       setPendingRazorpayData(rzpRes);
       await openRazorpayModal(rzpRes);
@@ -237,8 +266,30 @@ export default function CheckoutPage() {
       )}
 
       <div className="mt-8 grid gap-8 lg:grid-cols-12">
-        {/* Left: Address & Payment Method */}
+        {/* Left: Contact Mobile, Address & Payment Method */}
         <div className="space-y-6 lg:col-span-7">
+          {!hasValidProfilePhone && (
+            <section className="rounded-2xl border border-amber-300 bg-amber-50/70 p-6">
+              <h2 className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
+                <Phone className="h-5 w-5 text-terracotta" />
+                Contact Mobile Number (Required)
+              </h2>
+              <p className="mt-1 text-xs text-muted">
+                Your profile does not have a valid mobile number yet. Enter it below to save it and proceed with your order.
+              </p>
+              <input
+                id="checkout-contact-phone"
+                type="tel"
+                required
+                maxLength={20}
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="+91 9876543210"
+                className="mt-3 w-full rounded-xl border border-forest/20 bg-white px-4 py-2.5 text-sm text-ink focus:border-forest focus:outline-none"
+              />
+            </section>
+          )}
+
           <section className="rounded-2xl border border-forest/10 bg-white p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 font-display text-xl font-semibold text-ink">

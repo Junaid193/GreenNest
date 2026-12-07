@@ -60,3 +60,30 @@ export function parseApiError(error, fallback = 'Something went wrong. Please tr
   });
   return fieldMessages.length > 0 ? fieldMessages.join(' | ') : fallback;
 }
+
+export function normalizeMobileNumber(value = '') {
+  let cleaned = String(value).trim().replace(/[\s().-]+/g, '');
+  if (cleaned.startsWith('00') && cleaned.length > 12) {
+    cleaned = `+${cleaned.slice(2)}`;
+  } else if (cleaned.length === 11 && cleaned.startsWith('0') && cleaned[1] !== '0') {
+    cleaned = cleaned.slice(1);
+  }
+  return cleaned;
+}
+
+export function validateMobileNumber(value = '') {
+  const normalized = normalizeMobileNumber(value);
+  if (!normalized) {
+    return { valid: false, normalized: '', error: 'Mobile number is required.' };
+  }
+  const digits = normalized.startsWith('+') ? normalized.slice(1) : normalized;
+  const uniqueDigits = new Set(digits.split(''));
+  if (!/^\+?[1-9]\d{9,14}$/.test(normalized) || normalized.length > 15 || uniqueDigits.size === 1) {
+    return {
+      valid: false,
+      normalized,
+      error: 'Please enter a valid 10 to 15 digit mobile number (e.g., 9876543210 or +919876543210).',
+    };
+  }
+  return { valid: true, normalized, error: '' };
+}

@@ -4,7 +4,7 @@ import { CheckCircle2, Mail, RefreshCw, ShieldCheck, Store } from 'lucide-react'
 import { authService } from '../api/authService';
 import { sellerService } from '../api/sellerService';
 import { useAuth } from '../context/AuthContext';
-import { parseApiError } from '../utils/formatters';
+import { parseApiError, validateMobileNumber } from '../utils/formatters';
 
 function formatCountdown(seconds) {
   const mins = Math.floor(seconds / 60);
@@ -65,6 +65,23 @@ export default function SellerRegisterPage() {
       setError('Please enter a valid email address.');
       return;
     }
+
+    const phoneCheck = validateMobileNumber(form.phone_number);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error);
+      return;
+    }
+
+    let normalizedBusinessPhone = '';
+    if (form.business_phone.trim()) {
+      const bizPhoneCheck = validateMobileNumber(form.business_phone);
+      if (!bizPhoneCheck.valid) {
+        setError(`Store support phone: ${bizPhoneCheck.error}`);
+        return;
+      }
+      normalizedBusinessPhone = bizPhoneCheck.normalized;
+    }
+
     if (form.password.length < 8) {
       setError('Password must be at least 8 characters long.');
       return;
@@ -76,6 +93,8 @@ export default function SellerRegisterPage() {
         ...form,
         username: form.username.trim(),
         email: form.email.trim(),
+        phone_number: phoneCheck.normalized,
+        business_phone: normalizedBusinessPhone,
       });
       setRegisteredEmail(data.email || form.email.trim().toLowerCase());
       setExpirySeconds(data.expires_in_seconds ?? 300);
@@ -317,6 +336,7 @@ export default function SellerRegisterPage() {
                 id="seller-phone"
                 type="tel"
                 required
+                maxLength={20}
                 value={form.phone_number}
                 onChange={handleFieldChange('phone_number')}
                 placeholder="+91 9876543210"

@@ -1,8 +1,20 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+
+from accounts.validators import validate_mobile_number
 from .models import Address
 
 
 class AddressSerializer(serializers.ModelSerializer):
+    phone_number = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        max_length=20,
+        error_messages={
+            'required': 'Delivery mobile number is required.',
+            'blank': 'Delivery mobile number is required.',
+        },
+    )
 
     class Meta:
         model = Address
@@ -26,6 +38,12 @@ class AddressSerializer(serializers.ModelSerializer):
         )
 
         read_only_fields = ('id', 'created_at', 'updated_at')
+
+    def validate_phone_number(self, value):
+        try:
+            return validate_mobile_number(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages[0]) from exc
 
     def validate(self, attrs):
         latitude = attrs.get(

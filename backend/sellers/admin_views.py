@@ -70,9 +70,9 @@ class AdminOverviewAPIView(APIView):
                     ).count(),
                 },
                 'users': {
-                    'customers': User.objects.filter(role=User.Role.CUSTOMER, is_superuser=False).count(),
+                    'customers': User.objects.filter(role=User.Role.CUSTOMER).count(),
                     'sellers': User.objects.filter(role=User.Role.SELLER).count(),
-                    'admins': User.objects.filter(Q(role=User.Role.ADMIN) | Q(is_superuser=True)).count(),
+                    'admins': User.objects.filter(role=User.Role.ADMIN).count(),
                 },
                 'categories_count': Category.objects.count(),
                 'orders_count': Order.objects.count(),
@@ -222,6 +222,11 @@ class AdminUserStatusUpdateAPIView(APIView):
             return Response(
                 {'detail': 'You cannot deactivate your own administrator account.'},
                 status=status.HTTP_400_BAD_REQUEST,
+            )
+        if target_user.is_superuser or target_user.is_staff:
+            return Response(
+                {'detail': 'Django staff and superuser accounts can only be managed via Django Admin.'},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         is_active = request.data.get('is_active')

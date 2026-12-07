@@ -1,8 +1,10 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email as django_validate_email
 from django.utils.text import slugify
 from rest_framework import serializers
 
 from accounts.models import User
+from accounts.validators import validate_mobile_number
 from categories.models import Category
 from products.models import Product, ProductImage
 from products.serializers import ProductImageSerializer
@@ -13,7 +15,7 @@ class SellerRegisterSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=150)
     seller_name = serializers.CharField(max_length=150)
     email = serializers.EmailField()
-    phone_number = serializers.CharField(max_length=15)
+    phone_number = serializers.CharField(max_length=20)
     password = serializers.CharField(write_only=True, min_length=8)
     business_name = serializers.CharField(max_length=200)
     business_description = serializers.CharField(required=False, allow_blank=True, default='')
@@ -22,7 +24,7 @@ class SellerRegisterSerializer(serializers.Serializer):
     state = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
     pincode = serializers.CharField(max_length=10, required=False, allow_blank=True, default='')
     business_email = serializers.EmailField(required=False, allow_blank=True, default='')
-    business_phone = serializers.CharField(max_length=15, required=False, allow_blank=True, default='')
+    business_phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default='')
 
     def validate_username(self, value):
         cleaned = value.strip()
@@ -37,13 +39,29 @@ class SellerRegisterSerializer(serializers.Serializer):
             raise serializers.ValidationError('An account with this email address already exists.')
         return normalized
 
+    def validate_phone_number(self, value):
+        try:
+            return validate_mobile_number(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages[0]) from exc
+
+    def validate_business_phone(self, value):
+        if not (value or '').strip():
+            return ''
+        try:
+            return validate_mobile_number(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages[0]) from exc
+
     def create(self, validated_data):
         user = User.objects.create_user(
             username=validated_data['username'],
             email=validated_data['email'],
             password=validated_data['password'],
-            phone_number=validated_data['phone_number'].strip(),
+            phone_number=validated_data['phone_number'],
             role=User.Role.SELLER,
+            is_staff=False,
+            is_superuser=False,
             is_active=False,
             is_email_verified=False,
         )
@@ -69,6 +87,22 @@ class SellerProfileSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
     email = serializers.EmailField(source='user.email', read_only=True)
     is_email_verified = serializers.BooleanField(source='user.is_email_verified', read_only=True)
+    phone_number = serializers.CharField(max_length=20)
+    business_phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+
+    def validate_phone_number(self, value):
+        try:
+            return validate_mobile_number(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages[0]) from exc
+
+    def validate_business_phone(self, value):
+        if not (value or '').strip():
+            return ''
+        try:
+            return validate_mobile_number(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages[0]) from exc
 
     class Meta:
         model = SellerProfile
@@ -414,7 +448,6 @@ class AdminUserListSerializer(serializers.ModelSerializer):
             'phone_number',
             'role',
             'is_active',
-            'is_superuser',
             'is_email_verified',
             'seller_status',
             'business_name',

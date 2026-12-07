@@ -12,7 +12,15 @@ class CustomUserAdmin(UserAdmin):
         'role',
         'is_email_verified',
         'is_staff',
+        'is_superuser',
         'is_active',
+    )
+    list_filter = ('role', 'is_staff', 'is_superuser', 'is_active', 'is_email_verified')
+    fieldsets = UserAdmin.fieldsets + (
+        ('GreenNest Profile', {'fields': ('phone_number', 'role', 'is_email_verified')}),
+    )
+    add_fieldsets = UserAdmin.add_fieldsets + (
+        ('GreenNest Profile', {'fields': ('email', 'phone_number', 'role', 'is_email_verified')}),
     )
 
 

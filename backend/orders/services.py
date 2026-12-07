@@ -3,10 +3,13 @@ import logging
 import secrets
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils import timezone
 import razorpay
 from razorpay.errors import SignatureVerificationError
+
+from accounts.validators import validate_mobile_number
 
 from addresses.models import Address
 from cart.models import Cart
@@ -180,8 +183,16 @@ def restore_stock_for_order(order: Order) -> None:
     order.save(update_fields=['stock_deducted', 'updated_at'])
 
 
-def create_checkout_order(*, user, address_id: int, payment_method: str, idempotency_key: str = '') -> tuple[Order, dict | None]:
+def create_checkout_order(
+    *,
+    user,
+    address_id: int,
+    payment_method: str,
+    idempotency_key: str = '',
+    contact_phone_number: str = '',
+) -> tuple[Order, dict | None]:
     clean_key = (idempotency_key or '').strip()[:64]
+    clean_contact_phone = (contact_phone_number or '').strip()
 
     with transaction.atomic():
         if clean_key:
@@ -205,6 +216,31 @@ def create_checkout_order(*, user, address_id: int, payment_method: str, idempot
         address = Address.objects.filter(pk=address_id, user=user).first()
         if not address:
             raise CheckoutError('Selected delivery address was not found.', status_code=404)
+
+        try:
+            validate_mobile_number(address.phone_number)
+        except DjangoValidationError as exc:
+            raise CheckoutError(
+                'Selected delivery address must include a valid mobile number before checkout.',
+                status_code=400,
+            ) from exc
+
+        if clean_contact_phone:
+            try:
+                normalized_phone = validate_mobile_number(clean_contact_phone)
+            except DjangoValidationError as exc:
+                raise CheckoutError(exc.messages[0], status_code=400) from exc
+            if user.phone_number != normalized_phone:
+                user.phone_number = normalized_phone
+                user.save(update_fields=['phone_number'])
+        else:
+            try:
+                validate_mobile_number(user.phone_number)
+            except DjangoValidationError as exc:
+                raise CheckoutError(
+                    'A valid mobile number is required on your profile to complete checkout.',
+                    status_code=400,
+                ) from exc
 
         cart = Cart.objects.select_for_update().filter(user=user).first()
         if not cart:

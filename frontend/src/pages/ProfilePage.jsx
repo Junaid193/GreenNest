@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, MapPin, Package, ShoppingBag, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { parseApiError } from '../utils/formatters';
+import { parseApiError, validateMobileNumber } from '../utils/formatters';
 
 export default function ProfilePage() {
   const { user, updateProfile, logout } = useAuth();
@@ -25,9 +25,19 @@ export default function ProfilePage() {
     e.preventDefault();
     setMessage('');
     setError('');
+
+    const phoneCheck = validateMobileNumber(form.phone_number);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error);
+      return;
+    }
+
     setSaving(true);
     try {
-      await updateProfile(form);
+      await updateProfile({
+        email: form.email.trim(),
+        phone_number: phoneCheck.normalized,
+      });
       setMessage('Profile updated successfully.');
     } catch (err) {
       setError(parseApiError(err, 'Could not update profile.'));
@@ -61,13 +71,19 @@ export default function ProfilePage() {
             <h2 className="font-display text-xl font-semibold text-ink">Profile Details</h2>
           </div>
 
+          {!validateMobileNumber(user?.phone_number || '').valid && (
+            <div role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              Your account does not have a valid mobile number yet. Please add a valid mobile number to complete your profile and place orders.
+            </div>
+          )}
+
           {message && (
             <div className="mt-4 rounded-xl bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
               {message}
             </div>
           )}
           {error && (
-            <div className="mt-4 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</div>
+            <div role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</div>
           )}
 
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -98,11 +114,14 @@ export default function ProfilePage() {
 
             <div>
               <label htmlFor="profile-phone" className="block text-xs font-semibold uppercase tracking-wider text-muted">
-                Phone Number
+                Mobile Number *
               </label>
               <input
                 id="profile-phone"
                 type="tel"
+                required
+                maxLength={20}
+                placeholder="+91 9876543210"
                 value={form.phone_number}
                 onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
                 className="mt-1.5 w-full rounded-xl border border-forest/15 bg-white px-4 py-2.5 text-sm focus:border-forest focus:outline-none"

@@ -508,3 +508,65 @@ class MultiSellerOrdersRazorpayReviewsTests(APITestCase):
         self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
         self.assertEqual(detail_res.data['average_rating'], 5.0)
         self.assertEqual(detail_res.data['review_count'], 1)
+
+    def test_checkout_requires_valid_mobile_number_and_updates_legacy_profile(self):
+        legacy_cart = Cart.objects.create(user=self.other_customer)
+        CartItem.objects.create(cart=legacy_cart, product=self.product_a, quantity=1)
+        legacy_addr = Address.objects.create(
+            user=self.other_customer,
+            full_name='Legacy Buyer',
+            phone_number='+919876543299',
+            house_number='45B',
+            road_name='Palm Street',
+            city='Bengaluru',
+            state='Karnataka',
+            pincode='560002',
+            is_default=True,
+        )
+
+        self._auth_as('non_buyer', 'BuyerPassword123!')
+
+        # Checkout without profile phone or contact_phone_number fails cleanly
+        missing_phone_res = self.client.post(
+            reverse('checkout-create'),
+            {'address_id': legacy_addr.id, 'payment_method': 'COD'},
+            format='json',
+        )
+        self.assertEqual(missing_phone_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('mobile number', missing_phone_res.data['detail'].lower())
+
+        # Invalid contact_phone_number fails validation
+        bad_phone_res = self.client.post(
+            reverse('checkout-create'),
+            {
+                'address_id': legacy_addr.id,
+                'payment_method': 'COD',
+                'contact_phone_number': '123',
+            },
+            format='json',
+        )
+        self.assertEqual(bad_phone_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('contact_phone_number', bad_phone_res.data)
+
+        # Valid contact_phone_number completes checkout and saves mobile onto profile
+        with self.captureOnCommitCallbacks(execute=True):
+            ok_res = self.client.post(
+                reverse('checkout-create'),
+                {
+                    'address_id': legacy_addr.id,
+                    'payment_method': 'COD',
+                    'contact_phone_number': '+91 98765-43298',
+                },
+                format='json',
+            )
+        self.assertEqual(ok_res.status_code, status.HTTP_201_CREATED)
+        self.other_customer.refresh_from_db()
+        self.assertEqual(self.other_customer.phone_number, '+919876543298')
+
+        # Customer cannot view another customer's order
+        order_number = ok_res.data['order']['order_number']
+        self._auth_as('buyer_one', 'BuyerPassword123!')
+        self.assertEqual(
+            self.client.get(reverse('order-detail', args=[order_number])).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )

@@ -47,6 +47,13 @@ def _load_dotenv(env_path: Path) -> None:
 _load_dotenv(BASE_DIR / ".env")
 
 
+def _split_csv_env(name: str, default: list[str]) -> list[str]:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return list(default)
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 # ============================================================
 # SECURITY SETTINGS
 # ============================================================
@@ -60,14 +67,14 @@ DEBUG = os.environ.get("DEBUG", "True").lower() in (
     "true", "1", "yes"
 )
 
-ALLOWED_HOSTS = [
-    "localhost",
-    "127.0.0.1",
-]
+ALLOWED_HOSTS = _split_csv_env(
+    "ALLOWED_HOSTS",
+    ["localhost", "127.0.0.1"],
+)
 
-RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
 
-if RENDER_HOST:
+if RENDER_HOST and RENDER_HOST not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(RENDER_HOST)
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -164,14 +171,19 @@ TEMPLATES = [
 # Production: PostgreSQL
 # ============================================================
 
-DATABASE_URL = os.environ.get("DATABASE_URL")
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
 if DATABASE_URL:
+    _is_postgres = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+    _ssl_require = os.environ.get(
+        "DB_SSL_REQUIRE",
+        "True" if _is_postgres else "False",
+    ).lower() in ("true", "1", "yes")
     DATABASES = {
         "default": dj_database_url.parse(
             DATABASE_URL,
             conn_max_age=600,
-            ssl_require=True,
+            ssl_require=_ssl_require,
         )
     }
 else:
@@ -250,30 +262,47 @@ STORAGES = {
 
 
 # ============================================================
-# CORS CONFIGURATION
-# Allow React frontend on Vercel
+# CORS & CSRF CONFIGURATION
+# Allow React frontend on Vercel and local dev servers
 # ============================================================
 
-CORS_ALLOWED_ORIGINS = [
-    "https://greennest-frontend.vercel.app",
-]
-
+_DEFAULT_CORS_ORIGINS = ["https://greennest-frontend.vercel.app"]
 if DEBUG:
-    CORS_ALLOWED_ORIGINS += [
+    _DEFAULT_CORS_ORIGINS += [
         "http://localhost:5173",
         "http://localhost:5174",
     ]
 
+CORS_ALLOWED_ORIGINS = _split_csv_env(
+    "CORS_ALLOWED_ORIGINS",
+    _DEFAULT_CORS_ORIGINS,
+)
+
+if DEBUG:
+    for _dev_origin in ("http://localhost:5173", "http://localhost:5174"):
+        if _dev_origin not in CORS_ALLOWED_ORIGINS:
+            CORS_ALLOWED_ORIGINS.append(_dev_origin)
+
 CORS_ALLOW_CREDENTIALS = True
 
-CSRF_TRUSTED_ORIGINS = [
-    "https://greennest-frontend.vercel.app",
-]
+_DEFAULT_CSRF_ORIGINS = ["https://greennest-frontend.vercel.app"]
+if DEBUG:
+    _DEFAULT_CSRF_ORIGINS += [
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
+
+CSRF_TRUSTED_ORIGINS = _split_csv_env(
+    "CSRF_TRUSTED_ORIGINS",
+    _DEFAULT_CSRF_ORIGINS,
+)
 
 if RENDER_HOST:
-    CSRF_TRUSTED_ORIGINS.append(
-        f"https://{RENDER_HOST}"
-    )
+    _render_origin = f"https://{RENDER_HOST}"
+    if _render_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_render_origin)
 
 
 # ============================================================

@@ -93,6 +93,7 @@ class CheckoutCreateAPIView(APIView):
                 address_id=serializer.validated_data['address_id'],
                 payment_method=serializer.validated_data['payment_method'],
                 idempotency_key=serializer.validated_data.get('idempotency_key', ''),
+                contact_phone_number=serializer.validated_data.get('contact_phone_number', ''),
             )
         except CheckoutError as err:
             return Response({'detail': err.detail}, status=err.status_code)
@@ -121,6 +122,7 @@ class RazorpayCreateOrderAPIView(APIView):
                 address_id=serializer.validated_data['address_id'],
                 payment_method=Order.PaymentMethod.RAZORPAY,
                 idempotency_key=serializer.validated_data.get('idempotency_key', ''),
+                contact_phone_number=serializer.validated_data.get('contact_phone_number', ''),
             )
         except CheckoutError as err:
             return Response({'detail': err.detail}, status=err.status_code)

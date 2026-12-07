@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Leaf, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { authService } from '../api/authService';
 import { useAuth } from '../context/AuthContext';
-import { parseApiError } from '../utils/formatters';
+import { parseApiError, validateMobileNumber } from '../utils/formatters';
 
 function formatCountdown(seconds) {
   const mins = Math.floor(seconds / 60);
@@ -52,6 +52,12 @@ export default function RegisterPage() {
       return;
     }
 
+    const phoneCheck = validateMobileNumber(form.phone_number);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error);
+      return;
+    }
+
     if (form.password.length < 8) {
       setError('Password must be at least 8 characters long.');
       return;
@@ -63,6 +69,7 @@ export default function RegisterPage() {
         ...form,
         email: form.email.trim(),
         username: form.username.trim(),
+        phone_number: phoneCheck.normalized,
       });
       setRegisteredEmail(data.email || form.email.trim().toLowerCase());
       setExpirySeconds(data.expires_in_seconds ?? 300);
@@ -279,12 +286,15 @@ export default function RegisterPage() {
 
           <div>
             <label htmlFor="reg-phone" className="block text-xs font-semibold uppercase tracking-wider text-muted">
-              Phone Number (optional)
+              Mobile Number *
             </label>
             <input
               id="reg-phone"
               type="tel"
+              required
+              maxLength={20}
               autoComplete="tel"
+              placeholder="+91 9876543210"
               value={form.phone_number}
               onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
               className="mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/40 px-4 py-2.5 text-sm focus:border-forest focus:bg-white focus:outline-none"

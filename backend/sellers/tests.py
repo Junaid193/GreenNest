@@ -77,11 +77,12 @@ class MultiVendorSellerAndAdminTests(APITestCase):
         return res.data
 
     def _register_and_verify_seller(self, suffix: str = '1'):
+        digit_suffix = ''.join(str(ord(ch) % 10) for ch in suffix).ljust(2, '0')[:4]
         payload = {
             'username': f'nursery_seller_{suffix}',
             'seller_name': f'Seller {suffix}',
             'email': f'seller{suffix}@greennest.test',
-            'phone_number': '+91987650000' + suffix,
+            'phone_number': f'+91987650{digit_suffix}'.ljust(13, '0')[:13],
             'password': 'SellerPassword123!',
             'business_name': f'Verdant Nursery {suffix}',
             'business_description': 'Healthy organic houseplants.',
