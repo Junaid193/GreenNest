@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
 from django.shortcuts import get_object_or_404
@@ -9,6 +10,7 @@ from rest_framework.views import APIView
 from accounts.models import User
 from accounts.permissions import IsAdminRole
 from categories.models import Category
+from orders.emails import send_customer_status_email
 from orders.models import Order, OrderItem
 from orders.serializers import OrderSerializer
 from orders.services import CheckoutError, cancel_customer_order
@@ -269,6 +271,9 @@ class AdminOrderStatusUpdateAPIView(APIView):
                 return Response({'detail': err.detail}, status=err.status_code)
             return Response(OrderSerializer(updated).data, status=status.HTTP_200_OK)
 
+        prev_order_status = order.order_status
+        prev_payment_status = order.payment_status
+
         if new_status:
             if new_status not in Order.OrderStatus.values:
                 return Response({'detail': 'Invalid order status.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -278,6 +283,12 @@ class AdminOrderStatusUpdateAPIView(APIView):
             if ps in Order.PaymentStatus.values:
                 order.payment_status = ps
         order.save()
+
+        if order.order_status in (Order.OrderStatus.SHIPPED, Order.OrderStatus.DELIVERED) and order.order_status != prev_order_status:
+            send_customer_status_email(order, order.order_status)
+        if order.payment_status == Order.PaymentStatus.REFUNDED and prev_payment_status != Order.PaymentStatus.REFUNDED:
+            send_customer_status_email(order, 'REFUNDED')
+
         return Response(OrderSerializer(order).data, status=status.HTTP_200_OK)
 
 

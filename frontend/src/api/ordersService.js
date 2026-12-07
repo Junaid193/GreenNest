@@ -6,18 +6,28 @@ export const ordersService = {
     return data;
   },
 
+  async getPaymentConfig() {
+    const { data } = await apiClient.get('/payments/config/');
+    return data;
+  },
+
+  async createRazorpayOrder(payload) {
+    const { data } = await apiClient.post('/payments/create-order/', payload);
+    return data;
+  },
+
   async placeOrder(payload) {
     const { data } = await apiClient.post('/orders/checkout/', payload);
     return data;
   },
 
   async verifyRazorpayPayment(payload) {
-    const { data } = await apiClient.post('/orders/payments/verify/', payload);
+    const { data } = await apiClient.post('/payments/verify/', payload);
     return data;
   },
 
   async markPaymentFailed(payload) {
-    const { data } = await apiClient.post('/orders/payments/failure/', payload);
+    const { data } = await apiClient.post('/payments/failure/', payload);
     return data;
   },
 

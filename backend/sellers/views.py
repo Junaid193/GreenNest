@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsApprovedSeller, IsProductOwner, IsSellerRole
 from accounts.services import EmailDeliveryError, issue_registration_otp
+from orders.emails import send_customer_status_email
 from orders.models import Order, OrderItem, SellerSubOrder
 from orders.serializers import SellerSubOrderSerializer
 from products.models import Product, ProductImage
@@ -618,18 +619,28 @@ class SellerOrderStatusUpdateAPIView(APIView):
             suborder.save()
 
             parent = suborder.order
+            prev_parent_status = parent.order_status
             statuses = list(parent.suborders.values_list('fulfillment_status', flat=True))
             if statuses and all(s == SellerSubOrder.FulfillmentStatus.DELIVERED for s in statuses):
                 parent.order_status = Order.OrderStatus.DELIVERED
                 if parent.payment_method == Order.PaymentMethod.COD:
                     parent.payment_status = Order.PaymentStatus.PAID
                 parent.save(update_fields=['order_status', 'payment_status', 'updated_at'])
+                if prev_parent_status != Order.OrderStatus.DELIVERED:
+                    transaction.on_commit(
+                        lambda p=parent: send_customer_status_email(p, 'DELIVERED')
+                    )
             elif statuses and all(
                 s in (SellerSubOrder.FulfillmentStatus.SHIPPED, SellerSubOrder.FulfillmentStatus.DELIVERED)
                 for s in statuses
             ):
                 parent.order_status = Order.OrderStatus.SHIPPED
                 parent.save(update_fields=['order_status', 'updated_at'])
+                if prev_parent_status != Order.OrderStatus.SHIPPED:
+                    trk = suborder.tracking_number
+                    transaction.on_commit(
+                        lambda p=parent, t=trk: send_customer_status_email(p, 'SHIPPED', t)
+                    )
             elif SellerSubOrder.FulfillmentStatus.PACKED in statuses:
                 if parent.order_status in (Order.OrderStatus.PENDING, Order.OrderStatus.CONFIRMED):
                     parent.order_status = Order.OrderStatus.PROCESSING

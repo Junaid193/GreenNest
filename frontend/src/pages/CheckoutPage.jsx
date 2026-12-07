@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { CreditCard, MapPin, Plus, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
+import { CreditCard, MapPin, Plus, RefreshCw, ShieldCheck, ShoppingBag, Truck } from 'lucide-react';
 import { addressService } from '../api/addressService';
 import { ordersService } from '../api/ordersService';
 import { useAuth } from '../context/AuthContext';
@@ -17,10 +17,15 @@ function loadRazorpayScript() {
     }
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
     script.onload = () => resolve(true);
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
+}
+
+function generateAttemptKey() {
+  return `gn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export default function CheckoutPage() {
@@ -32,14 +37,16 @@ export default function CheckoutPage() {
   const [selectedAddressId, setSelectedAddressId] = useState(null);
   const [preview, setPreview] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('COD');
+  const [razorpayEnabled, setRazorpayEnabled] = useState(true);
+  const [pendingRazorpayData, setPendingRazorpayData] = useState(null);
+
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
 
-  // Stable idempotency key per checkout attempt prevents duplicate orders on double-click
-  const idempotencyKeyRef = useRef(
-    `gn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-  );
+  const codKeyRef = useRef(generateAttemptKey());
+  const razorpayKeyRef = useRef(generateAttemptKey());
 
   useEffect(() => {
     let active = true;
@@ -47,15 +54,17 @@ export default function CheckoutPage() {
       setLoading(true);
       setError('');
       try {
-        const [addrRes, prevRes] = await Promise.all([
+        const [addrRes, prevRes, payCfg] = await Promise.all([
           addressService.getAddresses(),
           ordersService.getCheckoutPreview(),
+          ordersService.getPaymentConfig().catch(() => ({ razorpay_enabled: false })),
         ]);
         if (!active) return;
         setAddresses(addrRes.items);
         const def = addrRes.items.find((a) => a.is_default) || addrRes.items[0];
         if (def) setSelectedAddressId(def.id);
         setPreview(prevRes);
+        setRazorpayEnabled(Boolean(payCfg?.razorpay_enabled));
       } catch (err) {
         if (!active) return;
         setError(parseApiError(err, 'Unable to load checkout details.'));
@@ -69,7 +78,79 @@ export default function CheckoutPage() {
     };
   }, []);
 
+  const openRazorpayModal = async (orderPayload) => {
+    const rzpReady = await loadRazorpayScript();
+    const rzpOrder = orderPayload?.razorpay;
+    if (!rzpReady || !rzpOrder?.razorpay_order_id) {
+      setError('Unable to load Razorpay Checkout script. Please check your connection or use Cash on Delivery.');
+      setSubmitting(false);
+      return;
+    }
+
+    const selectedAddr = addresses.find((a) => a.id === selectedAddressId);
+    const options = {
+      key: rzpOrder.key_id,
+      amount: rzpOrder.amount,
+      currency: rzpOrder.currency || 'INR',
+      name: 'GreenNest',
+      description: `Plant Order ${orderPayload.order?.order_number || ''}`,
+      order_id: rzpOrder.razorpay_order_id,
+      prefill: {
+        name: selectedAddr?.full_name || user?.username || '',
+        email: user?.email || '',
+        contact: selectedAddr?.phone_number || user?.phone_number || '',
+      },
+      theme: { color: '#234B35' },
+      handler: async (response) => {
+        setVerifying(true);
+        setError('');
+        try {
+          const verified = await ordersService.verifyRazorpayPayment({
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+          });
+          await fetchCart();
+          navigate(`/orders/${verified.order.order_number}`, {
+            replace: true,
+            state: { justPlaced: true },
+          });
+        } catch (verifyErr) {
+          setError(parseApiError(verifyErr, 'Payment signature verification failed.'));
+          setVerifying(false);
+          setSubmitting(false);
+        }
+      },
+      modal: {
+        ondismiss: () => {
+          setError('Payment window was closed before completing payment. You can retry payment or choose Cash on Delivery.');
+          setSubmitting(false);
+        },
+      },
+    };
+
+    const rzpInstance = new window.Razorpay(options);
+    rzpInstance.on('payment.failed', async (failEvent) => {
+      try {
+        await ordersService.markPaymentFailed({
+          razorpay_order_id: rzpOrder.razorpay_order_id,
+          reason: failEvent?.error?.description || 'Payment failed',
+        });
+      } catch {
+        // ignore failure-log errors
+      }
+      razorpayKeyRef.current = generateAttemptKey();
+      setPendingRazorpayData(null);
+      setError(
+        `${failEvent?.error?.description || 'Payment could not be completed.'} Please try again.`
+      );
+      setSubmitting(false);
+    });
+    rzpInstance.open();
+  };
+
   const handlePlaceOrder = async () => {
+    if (submitting || verifying) return;
     setError('');
     if (!selectedAddressId) {
       setError('Please select or add a delivery address first.');
@@ -78,13 +159,12 @@ export default function CheckoutPage() {
 
     setSubmitting(true);
     try {
-      const res = await ordersService.placeOrder({
-        address_id: selectedAddressId,
-        payment_method: paymentMethod,
-        idempotency_key: idempotencyKeyRef.current,
-      });
-
       if (paymentMethod === 'COD') {
+        const res = await ordersService.placeOrder({
+          address_id: selectedAddressId,
+          payment_method: 'COD',
+          idempotency_key: codKeyRef.current,
+        });
         await fetchCart();
         navigate(`/orders/${res.order.order_number}`, {
           replace: true,
@@ -93,65 +173,17 @@ export default function CheckoutPage() {
         return;
       }
 
-      // Razorpay Checkout
-      const rzpReady = await loadRazorpayScript();
-      if (!rzpReady || !res.razorpay?.razorpay_order_id) {
-        setError('Unable to load Razorpay Checkout right now. Please try again or use Cash on Delivery.');
-        setSubmitting(false);
+      if (pendingRazorpayData) {
+        await openRazorpayModal(pendingRazorpayData);
         return;
       }
 
-      const options = {
-        key: res.razorpay.key_id,
-        amount: res.razorpay.amount,
-        currency: res.razorpay.currency,
-        name: 'GreenNest',
-        description: `Order ${res.order.order_number}`,
-        order_id: res.razorpay.razorpay_order_id,
-        prefill: {
-          name: user?.username || '',
-          email: user?.email || '',
-          contact: user?.phone_number || '',
-        },
-        theme: { color: '#234B35' },
-        handler: async (response) => {
-          try {
-            const verified = await ordersService.verifyRazorpayPayment({
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            });
-            await fetchCart();
-            navigate(`/orders/${verified.order.order_number}`, {
-              replace: true,
-              state: { justPlaced: true },
-            });
-          } catch (verifyErr) {
-            setError(parseApiError(verifyErr, 'Payment verification failed.'));
-            setSubmitting(false);
-          }
-        },
-        modal: {
-          ondismiss: () => {
-            setSubmitting(false);
-          },
-        },
-      };
-
-      const rzpInstance = new window.Razorpay(options);
-      rzpInstance.on('payment.failed', async (failEvent) => {
-        try {
-          await ordersService.markPaymentFailed({
-            razorpay_order_id: res.razorpay.razorpay_order_id,
-            reason: failEvent?.error?.description || 'Payment failed',
-          });
-        } catch {
-          // ignore
-        }
-        setError(failEvent?.error?.description || 'Payment was not completed.');
-        setSubmitting(false);
+      const rzpRes = await ordersService.createRazorpayOrder({
+        address_id: selectedAddressId,
+        idempotency_key: razorpayKeyRef.current,
       });
-      rzpInstance.open();
+      setPendingRazorpayData(rzpRes);
+      await openRazorpayModal(rzpRes);
     } catch (err) {
       setError(parseApiError(err, 'Could not place your order.'));
       setSubmitting(false);
@@ -188,15 +220,25 @@ export default function CheckoutPage() {
       </div>
 
       {error && (
-        <div role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
+        <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{error}</span>
+          {pendingRazorpayData && paymentMethod === 'RAZORPAY' && (
+            <button
+              type="button"
+              onClick={handlePlaceOrder}
+              disabled={submitting || verifying}
+              className="inline-flex items-center gap-1.5 rounded-full bg-forest px-3.5 py-1.5 text-xs font-semibold text-cream hover:bg-forest-dark"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry Payment
+            </button>
+          )}
         </div>
       )}
 
       <div className="mt-8 grid gap-8 lg:grid-cols-12">
         {/* Left: Address & Payment Method */}
         <div className="space-y-6 lg:col-span-7">
-          {/* Delivery Address Selection */}
           <section className="rounded-2xl border border-forest/10 bg-white p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 font-display text-xl font-semibold text-ink">
@@ -231,7 +273,10 @@ export default function CheckoutPage() {
                     <button
                       key={addr.id}
                       type="button"
-                      onClick={() => setSelectedAddressId(addr.id)}
+                      onClick={() => {
+                        setSelectedAddressId(addr.id);
+                        setPendingRazorpayData(null);
+                      }}
                       className={`rounded-xl border p-4 text-left text-sm transition ${
                         active
                           ? 'border-forest bg-cream/60 ring-1 ring-forest/30'
@@ -261,7 +306,6 @@ export default function CheckoutPage() {
             )}
           </section>
 
-          {/* Payment Method */}
           <section className="rounded-2xl border border-forest/10 bg-white p-6">
             <h2 className="flex items-center gap-2 font-display text-xl font-semibold text-ink">
               <CreditCard className="h-5 w-5 text-forest" />
@@ -297,7 +341,11 @@ export default function CheckoutPage() {
                 <ShieldCheck className="mt-0.5 h-5 w-5 text-terracotta" />
                 <div>
                   <p className="text-sm font-semibold text-ink">Razorpay Online</p>
-                  <p className="text-xs text-muted">UPI, cards, wallets &amp; netbanking.</p>
+                  <p className="text-xs text-muted">
+                    {razorpayEnabled
+                      ? 'UPI, cards, wallets & netbanking.'
+                      : 'Configure Razorpay keys on backend to enable.'}
+                  </p>
                 </div>
               </button>
             </div>
@@ -358,15 +406,19 @@ export default function CheckoutPage() {
 
             <button
               type="button"
-              disabled={submitting || !selectedAddressId}
+              disabled={submitting || verifying || !selectedAddressId}
               onClick={handlePlaceOrder}
               className="mt-6 w-full rounded-full bg-forest py-3.5 text-sm font-semibold text-cream shadow-xs transition hover:bg-forest-dark disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting
-                ? 'Processing Order...'
-                : paymentMethod === 'RAZORPAY'
-                  ? 'Pay Securely with Razorpay'
-                  : 'Place Cash on Delivery Order'}
+              {verifying
+                ? 'Verifying Payment...'
+                : submitting
+                  ? 'Processing Order...'
+                  : paymentMethod === 'RAZORPAY'
+                    ? pendingRazorpayData
+                      ? 'Retry Razorpay Payment'
+                      : 'Pay Now with Razorpay'
+                    : 'Place Cash on Delivery Order'}
             </button>
           </div>
         </aside>

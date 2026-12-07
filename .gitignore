@@ -1,66 +1,70 @@
 
+# ==============================
 # Python
+# ==============================
 __pycache__/
 *.py[cod]
 *.pyd
 .Python
 
+# ==============================
 # Django
+# ==============================
 db.sqlite3
+*.sqlite3
 media/
 staticfiles/
+static/
 
+# ==============================
 # Virtual environments
+# ==============================
 venv/
 .venv/
 env/
 
+# ==============================
 # Environment variables and secrets
+# ==============================
 .env
 .env.*
 !.env.example
 
-# Node
+# ==============================
+# Node / React / Vite
+# ==============================
 node_modules/
 dist/
 build/
+.vite/
 
+# ==============================
 # Testing and coverage
+# ==============================
 .pytest_cache/
 .coverage
 htmlcov/
 
+# ==============================
 # IDE
+# ==============================
 .vscode/
 .idea/
 
+# ==============================
 # Operating system
+# ==============================
 .DS_Store
 Thumbs.db
+Desktop.ini
 
-# Logs
+# ==============================
+# Logs and temporary files
+# ==============================
 *.log
-
-# Python temporary files
-*.pyc
-*.pyo
-
-# Django local files
-*.sqlite3
-static/
-
-# Vite
-.vite/
-
-# Build and temporary files
 *.tmp
 *.bak
 
-# Environment files
-.env.local
-.env.development.local
-.env.production.local
-.env.test.local
-
+# ==============================
 # Windows
-Desktop.ini
+# ==============================

@@ -19,6 +19,7 @@ urlpatterns = [
     path('api/sellers/', include('sellers.urls')),
     path('api/admin/', include('sellers.admin_urls')),
     path('api/orders/', include('orders.urls')),
+    path('api/payments/', include('orders.payment_urls')),
     path('api/reviews/', include('reviews.urls')),
 
     # JWT Authentication

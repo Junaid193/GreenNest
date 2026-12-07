@@ -69,6 +69,10 @@ class Order(models.Model):
 
     idempotency_key = models.CharField(max_length=64, blank=True, default='')
     stock_deducted = models.BooleanField(default=False)
+    admin_notified_at = models.DateTimeField(null=True, blank=True)
+    customer_confirmation_sent_at = models.DateTimeField(null=True, blank=True)
+    payment_confirmation_sent_at = models.DateTimeField(null=True, blank=True)
+    last_email_error = models.TextField(blank=True)
     cancellation_reason = models.TextField(blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
 
@@ -125,6 +129,7 @@ class SellerSubOrder(models.Model):
     )
     tracking_number = models.CharField(max_length=100, blank=True)
     seller_notes = models.TextField(blank=True)
+    seller_notified_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -203,6 +208,15 @@ class Payment(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['razorpay_payment_id'],
+                condition=~Q(razorpay_payment_id=''),
+                name='unique_nonempty_razorpay_payment_id',
+            )
+        ]
 
     def __str__(self):
         return f'{self.order.order_number} - {self.provider} ({self.status})'

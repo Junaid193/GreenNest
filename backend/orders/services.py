@@ -1,17 +1,20 @@
 from decimal import Decimal
-import hashlib
-import hmac
+import logging
 import secrets
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 import razorpay
+from razorpay.errors import SignatureVerificationError
 
 from addresses.models import Address
 from cart.models import Cart
 from products.models import Product
+from .emails import dispatch_order_confirmed_notifications, send_customer_status_email
 from .models import Order, OrderItem, Payment, SellerSubOrder
+
+logger = logging.getLogger(__name__)
 
 FREE_DELIVERY_THRESHOLD = Decimal('999.00')
 STANDARD_DELIVERY_FEE = Decimal('79.00')
@@ -95,7 +98,6 @@ def calculate_cart_pricing(cart: Cart) -> dict:
     )
     total_amount = (subtotal + delivery_charge + tax_amount).quantize(Decimal('0.01'))
 
-    # Allocate delivery_share proportionally across vendor suborders
     vendor_list = list(vendor_groups.values())
     allocated_delivery = Decimal('0.00')
     for idx, group in enumerate(vendor_list):
@@ -124,7 +126,7 @@ def calculate_cart_pricing(cart: Cart) -> dict:
 def _get_razorpay_client():
     if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
         raise CheckoutError(
-            'Razorpay credentials are not configured on the server. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in backend/.env.',
+            'Razorpay credentials are not configured on the server. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.',
             status_code=503,
         )
     return razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
@@ -189,7 +191,7 @@ def create_checkout_order(*, user, address_id: int, payment_method: str, idempot
             ).first()
             if existing:
                 rzp_payload = None
-                if existing.payment_method == Order.PaymentMethod.RAZORPAY and existing.payment_status == Order.PaymentStatus.PENDING:
+                if existing.payment_method == Order.PaymentMethod.RAZORPAY and existing.payment_status != Order.PaymentStatus.PAID:
                     payment = getattr(existing, 'payment', None)
                     if payment and payment.razorpay_order_id:
                         rzp_payload = {
@@ -208,7 +210,6 @@ def create_checkout_order(*, user, address_id: int, payment_method: str, idempot
         if not cart:
             raise CheckoutError('Your cart is empty.', status_code=400)
 
-        # Lock all products in cart in deterministic order to prevent deadlocks
         cart_product_ids = sorted(cart.items.values_list('product_id', flat=True))
         if not cart_product_ids:
             raise CheckoutError('Your cart is empty.', status_code=400)
@@ -291,9 +292,14 @@ def create_checkout_order(*, user, address_id: int, payment_method: str, idempot
                 status=Payment.Status.CREATED,
             )
             cart.items.all().delete()
+            transaction.on_commit(
+                lambda oid=order.id: dispatch_order_confirmed_notifications(
+                    oid, include_payment_confirmation=False
+                )
+            )
             return order, None
 
-        # Razorpay online payment flow
+        # Razorpay online payment flow (do NOT confirm order or send emails until verified)
         client = _get_razorpay_client()
         amount_paise = int(order.total_amount * 100)
         try:
@@ -306,6 +312,7 @@ def create_checkout_order(*, user, address_id: int, payment_method: str, idempot
                 }
             )
         except Exception as exc:
+            logger.error('Razorpay order creation failed (%s).', exc.__class__.__name__)
             raise CheckoutError(
                 'Unable to initialize Razorpay payment order right now. Please check Razorpay keys or try COD.',
                 status_code=503,
@@ -330,15 +337,33 @@ def create_checkout_order(*, user, address_id: int, payment_method: str, idempot
 
 
 def verify_razorpay_signature(razorpay_order_id: str, razorpay_payment_id: str, razorpay_signature: str) -> bool:
-    if not settings.RAZORPAY_KEY_SECRET:
+    if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
         return False
-    payload = f'{razorpay_order_id}|{razorpay_payment_id}'.encode('utf-8')
-    expected = hmac.new(
-        settings.RAZORPAY_KEY_SECRET.encode('utf-8'),
-        payload,
-        hashlib.sha256,
-    ).hexdigest()
-    return hmac.compare_digest(expected, razorpay_signature)
+    client = razorpay.Client(auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET))
+    try:
+        client.utility.verify_payment_signature(
+            {
+                'razorpay_order_id': razorpay_order_id,
+                'razorpay_payment_id': razorpay_payment_id,
+                'razorpay_signature': razorpay_signature,
+            }
+        )
+        return True
+    except SignatureVerificationError:
+        return False
+
+
+def verify_razorpay_webhook_signature(body_text: str, signature: str) -> bool:
+    webhook_secret = settings.RAZORPAY_WEBHOOK_SECRET
+    if not webhook_secret or not signature:
+        return False
+    auth_pair = (settings.RAZORPAY_KEY_ID or 'key', settings.RAZORPAY_KEY_SECRET or 'secret')
+    client = razorpay.Client(auth=auth_pair)
+    try:
+        client.utility.verify_webhook_signature(body_text, signature, webhook_secret)
+        return True
+    except SignatureVerificationError:
+        return False
 
 
 def confirm_razorpay_payment(
@@ -347,8 +372,13 @@ def confirm_razorpay_payment(
     razorpay_payment_id: str,
     razorpay_signature: str,
     user=None,
+    skip_signature_check: bool = False,
+    expected_amount_paise: int | None = None,
+    expected_currency: str | None = None,
 ) -> Order:
-    if not verify_razorpay_signature(razorpay_order_id, razorpay_payment_id, razorpay_signature):
+    if not skip_signature_check and not verify_razorpay_signature(
+        razorpay_order_id, razorpay_payment_id, razorpay_signature
+    ):
         raise CheckoutError('Invalid Razorpay payment signature.', status_code=400)
 
     with transaction.atomic():
@@ -362,23 +392,59 @@ def confirm_razorpay_payment(
         if user is not None and order.user_id != user.id:
             raise CheckoutError('You do not have permission to verify this order.', status_code=403)
 
-        # Idempotent guard against duplicate verification/callbacks
+        # Idempotent guard against duplicate verification or webhook replay
         if payment.status == Payment.Status.CAPTURED and order.payment_status == Order.PaymentStatus.PAID:
             return order
+
+        # Guard against payment ID reuse across orders
+        if (
+            razorpay_payment_id
+            and Payment.objects.filter(razorpay_payment_id=razorpay_payment_id)
+            .exclude(pk=payment.pk)
+            .exists()
+        ):
+            raise CheckoutError('This Razorpay payment ID has already been processed.', status_code=400)
+
+        # Verify expected amount and currency match internal order
+        order_paise = int(order.total_amount * 100)
+        if payment.currency != 'INR' or payment.amount != order.total_amount:
+            raise CheckoutError('Payment amount or currency mismatch.', status_code=400)
+        if expected_amount_paise is not None and int(expected_amount_paise) != order_paise:
+            raise CheckoutError('Captured payment amount does not match order total.', status_code=400)
+        if expected_currency is not None and expected_currency.upper() != 'INR':
+            raise CheckoutError('Unsupported payment currency.', status_code=400)
 
         _deduct_stock_for_order(order)
 
         payment.razorpay_payment_id = razorpay_payment_id
-        payment.razorpay_signature = razorpay_signature
+        if razorpay_signature:
+            payment.razorpay_signature = razorpay_signature
         payment.status = Payment.Status.CAPTURED
-        payment.save(update_fields=['razorpay_payment_id', 'razorpay_signature', 'status', 'updated_at'])
+        payment.failure_reason = ''
+        payment.save(
+            update_fields=[
+                'razorpay_payment_id',
+                'razorpay_signature',
+                'status',
+                'failure_reason',
+                'updated_at',
+            ]
+        )
 
         order.payment_status = Order.PaymentStatus.PAID
         order.order_status = Order.OrderStatus.CONFIRMED
         order.save(update_fields=['payment_status', 'order_status', 'updated_at'])
         order.suborders.update(fulfillment_status=SellerSubOrder.FulfillmentStatus.CONFIRMED)
 
-        Cart.objects.filter(user_id=order.user_id).first() and Cart.objects.get(user_id=order.user_id).items.all().delete()
+        cart = Cart.objects.filter(user_id=order.user_id).first()
+        if cart:
+            cart.items.all().delete()
+
+        transaction.on_commit(
+            lambda oid=order.id: dispatch_order_confirmed_notifications(
+                oid, include_payment_confirmation=True
+            )
+        )
         return order
 
 
@@ -429,14 +495,22 @@ def cancel_customer_order(*, order: Order, reason: str = '') -> Order:
 
         restore_stock_for_order(locked_order)
 
+        was_paid = locked_order.payment_status == Order.PaymentStatus.PAID
         locked_order.order_status = Order.OrderStatus.CANCELLED
         locked_order.cancellation_reason = reason.strip()
         locked_order.cancelled_at = timezone.now()
-        if locked_order.payment_status == Order.PaymentStatus.PAID:
+        if was_paid:
             locked_order.payment_status = Order.PaymentStatus.REFUNDED
             if hasattr(locked_order, 'payment'):
                 locked_order.payment.status = Payment.Status.REFUNDED
                 locked_order.payment.save(update_fields=['status', 'updated_at'])
         locked_order.save()
         locked_order.suborders.update(fulfillment_status=SellerSubOrder.FulfillmentStatus.CANCELLED)
+
+        def _notify_cancel():
+            send_customer_status_email(locked_order, 'CANCELLED')
+            if was_paid:
+                send_customer_status_email(locked_order, 'REFUNDED')
+
+        transaction.on_commit(_notify_cancel)
         return locked_order

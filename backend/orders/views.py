@@ -1,6 +1,5 @@
-import hashlib
-import hmac
 import json
+import logging
 
 from django.conf import settings
 from django.shortcuts import get_object_or_404
@@ -24,7 +23,23 @@ from .services import (
     confirm_razorpay_payment,
     create_checkout_order,
     mark_razorpay_payment_failed,
+    verify_razorpay_webhook_signature,
 )
+
+logger = logging.getLogger(__name__)
+
+
+class PaymentConfigAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(
+            {
+                'key_id': settings.RAZORPAY_KEY_ID,
+                'razorpay_enabled': bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET),
+                'currency': 'INR',
+            }
+        )
 
 
 class CheckoutPreviewAPIView(APIView):
@@ -91,6 +106,39 @@ class CheckoutCreateAPIView(APIView):
         )
 
 
+class RazorpayCreateOrderAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = CheckoutCreateSerializer(
+            data={**request.data, 'payment_method': Order.PaymentMethod.RAZORPAY}
+        )
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            order, razorpay_data = create_checkout_order(
+                user=request.user,
+                address_id=serializer.validated_data['address_id'],
+                payment_method=Order.PaymentMethod.RAZORPAY,
+                idempotency_key=serializer.validated_data.get('idempotency_key', ''),
+            )
+        except CheckoutError as err:
+            return Response({'detail': err.detail}, status=err.status_code)
+
+        return Response(
+            {
+                'order': OrderSerializer(order).data,
+                'order_number': order.order_number,
+                'razorpay': razorpay_data,
+                'key_id': razorpay_data['key_id'],
+                'razorpay_order_id': razorpay_data['razorpay_order_id'],
+                'amount': razorpay_data['amount'],
+                'currency': razorpay_data['currency'],
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class RazorpayVerifyAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -140,43 +188,41 @@ class RazorpayWebhookAPIView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        webhook_secret = settings.RAZORPAY_WEBHOOK_SECRET
-        signature = request.headers.get('X-Razorpay-Signature', '')
-
-        if not webhook_secret:
+        if not settings.RAZORPAY_WEBHOOK_SECRET:
+            logger.error('Razorpay webhook rejected: RAZORPAY_WEBHOOK_SECRET is not configured.')
             return Response(
                 {'detail': 'Webhook secret not configured.'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        expected = hmac.new(
-            webhook_secret.encode('utf-8'),
-            request.body,
-            hashlib.sha256,
-        ).hexdigest()
-        if not hmac.compare_digest(expected, signature):
+        signature = request.headers.get('X-Razorpay-Signature', '')
+        body_text = request.body.decode('utf-8')
+        if not verify_razorpay_webhook_signature(body_text, signature):
+            logger.warning('Razorpay webhook signature verification failed.')
             return Response({'detail': 'Invalid webhook signature.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        payload = json.loads(request.body.decode('utf-8') or '{}')
+        try:
+            payload = json.loads(body_text or '{}')
+        except json.JSONDecodeError:
+            return Response({'detail': 'Invalid JSON payload.'}, status=status.HTTP_400_BAD_REQUEST)
+
         event = payload.get('event', '')
         entity = payload.get('payload', {}).get('payment', {}).get('entity', {})
         rzp_order_id = entity.get('order_id', '')
         rzp_payment_id = entity.get('id', '')
 
         if event == 'payment.captured' and rzp_order_id and rzp_payment_id:
-            # Verify using internal helper path after valid webhook signature
-            sig = hmac.new(
-                (settings.RAZORPAY_KEY_SECRET or '').encode('utf-8'),
-                f'{rzp_order_id}|{rzp_payment_id}'.encode('utf-8'),
-                hashlib.sha256,
-            ).hexdigest()
             try:
                 confirm_razorpay_payment(
                     razorpay_order_id=rzp_order_id,
                     razorpay_payment_id=rzp_payment_id,
-                    razorpay_signature=sig,
+                    razorpay_signature='',
+                    skip_signature_check=True,
+                    expected_amount_paise=entity.get('amount'),
+                    expected_currency=entity.get('currency'),
                 )
             except CheckoutError as err:
+                logger.warning('Webhook payment.captured rejected for %s: %s', rzp_order_id, err.detail)
                 return Response({'detail': err.detail}, status=err.status_code)
         elif event == 'payment.failed' and rzp_order_id:
             try:
