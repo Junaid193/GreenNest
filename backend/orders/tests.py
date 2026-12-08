@@ -570,3 +570,32 @@ class MultiSellerOrdersRazorpayReviewsTests(APITestCase):
             self.client.get(reverse('order-detail', args=[order_number])).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+    @override_settings(
+        EMAIL_BACKEND='config.email_backends.BrevoEmailBackend',
+        BREVO_API_KEY='xkeysib-order-test-key',
+        DEFAULT_FROM_EMAIL='jun786junaid@gmail.com',
+        DEFAULT_FROM_NAME='GreenNest',
+    )
+    def test_brevo_sends_html_and_text_order_emails(self):
+        self._auth_as('buyer_one', 'BuyerPassword123!')
+        mock_response = MagicMock()
+        mock_response.status_code = 201
+        mock_response.json.return_value = {'messageId': '<order-msg@brevo.test>'}
+
+        with patch('config.email_backends.requests.post', return_value=mock_response) as mock_post:
+            with self.captureOnCommitCallbacks(execute=True):
+                res = self.client.post(
+                    reverse('checkout-create'),
+                    {'address_id': self.address.id, 'payment_method': 'COD'},
+                    format='json',
+                )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        # 1 admin + 1 customer + 2 seller suborder notifications = 4 Brevo HTTP calls
+        self.assertEqual(mock_post.call_count, 4)
+        for call in mock_post.call_args_list:
+            payload = call.kwargs['json']
+            self.assertEqual(payload['sender'], {'email': 'jun786junaid@gmail.com', 'name': 'GreenNest'})
+            self.assertTrue(payload.get('textContent'))
+            self.assertTrue(payload.get('htmlContent'))

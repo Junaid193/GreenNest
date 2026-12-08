@@ -1,3 +1,4 @@
+from email.utils import parseaddr
 import logging
 import smtplib
 
@@ -20,6 +21,14 @@ def _format_inr(amount) -> str:
 
 
 def _smtp_ready() -> bool:
+    if settings.EMAIL_BACKEND == 'config.email_backends.BrevoEmailBackend':
+        api_key = (getattr(settings, 'BREVO_API_KEY', '') or '').strip()
+        _, sender_addr = parseaddr(getattr(settings, 'DEFAULT_FROM_EMAIL', '') or '')
+        if not api_key or not sender_addr.strip():
+            logger.warning('Order email skipped: Brevo API key or DEFAULT_FROM_EMAIL is not configured.')
+            return False
+        return True
+
     if (
         settings.EMAIL_BACKEND == 'django.core.mail.backends.smtp.EmailBackend'
         and (not settings.EMAIL_HOST_USER or not settings.EMAIL_HOST_PASSWORD)

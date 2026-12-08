@@ -9,6 +9,7 @@ from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
 
+from config.email_backends import BrevoEmailError
 from .models import EmailVerificationOTP, User
 
 
@@ -37,6 +38,15 @@ def generate_six_digit_otp() -> str:
 
 
 def send_verification_email(user: User, otp_code: str) -> None:
+    if (
+        settings.EMAIL_BACKEND == 'config.email_backends.BrevoEmailBackend'
+        and not (getattr(settings, 'BREVO_API_KEY', '') or '').strip()
+    ):
+        logger.error('Brevo delivery aborted: BREVO_API_KEY is not set.')
+        raise EmailDeliveryError(
+            'Email delivery service is not configured. Please contact support or set Brevo API credentials.'
+        )
+
     if (
         settings.EMAIL_BACKEND == 'django.core.mail.backends.smtp.EmailBackend'
         and (not settings.EMAIL_HOST_USER or not settings.EMAIL_HOST_PASSWORD)
@@ -68,6 +78,8 @@ def send_verification_email(user: User, otp_code: str) -> None:
         )
         if sent_count < 1:
             raise EmailDeliveryError('Verification email could not be delivered. Please try again.')
+    except BrevoEmailError as exc:
+        raise EmailDeliveryError(exc.detail)
     except smtplib.SMTPAuthenticationError:
         logger.error('SMTP authentication failed for user %s.', settings.EMAIL_HOST_USER)
         raise EmailDeliveryError(

@@ -1,13 +1,14 @@
 from datetime import timedelta
 import re
 import smtplib
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from django.conf import settings
 from django.core import mail
 from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
+import requests
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -539,3 +540,118 @@ class MobileNumberAndAdminAccessControlTests(APITestCase):
             self.client.delete(reverse('cart-remove', args=[cart_item_a.id])).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+
+@override_settings(
+    ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'],
+    EMAIL_BACKEND='config.email_backends.BrevoEmailBackend',
+    BREVO_API_KEY='xkeysib-test-secret-never-logged',
+    BREVO_API_URL='https://api.brevo.com/v3/smtp/email',
+    BREVO_TIMEOUT=15,
+    DEFAULT_FROM_EMAIL='jun786junaid@gmail.com',
+    DEFAULT_FROM_NAME='GreenNest',
+)
+class BrevoEmailIntegrationTests(APITestCase):
+    def setUp(self):
+        self.register_url = reverse('register')
+        self.verify_url = reverse('verify-email')
+        self.resend_url = reverse('resend-otp')
+        self.valid_payload = {
+            'username': 'brevo_user',
+            'email': 'brevo.customer@example.com',
+            'password': 'StrongPassword123!',
+            'phone_number': '+919876543210',
+        }
+
+    def test_registration_and_verification_via_brevo_https_api(self):
+        mock_response = MagicMock()
+        mock_response.status_code = 201
+        mock_response.json.return_value = {'messageId': '<msg-123@brevo.test>'}
+
+        with patch('config.email_backends.requests.post', return_value=mock_response) as mock_post:
+            reg_res = self.client.post(self.register_url, self.valid_payload, format='json')
+
+        self.assertEqual(reg_res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(reg_res.data['requires_verification'])
+        mock_post.assert_called_once()
+
+        call_kwargs = mock_post.call_args.kwargs
+        self.assertEqual(mock_post.call_args.args[0], 'https://api.brevo.com/v3/smtp/email')
+        self.assertEqual(call_kwargs['timeout'], 15)
+        self.assertEqual(call_kwargs['headers']['api-key'], 'xkeysib-test-secret-never-logged')
+
+        payload = call_kwargs['json']
+        self.assertEqual(payload['sender'], {'email': 'jun786junaid@gmail.com', 'name': 'GreenNest'})
+        self.assertEqual(payload['to'], [{'email': 'brevo.customer@example.com'}])
+        self.assertEqual(payload['subject'], 'Verify your GreenNest account')
+        otp_match = re.search(r'\b(\d{6})\b', payload['textContent'])
+        self.assertIsNotNone(otp_match)
+
+        verify_res = self.client.post(
+            self.verify_url,
+            {'email': 'brevo.customer@example.com', 'otp': otp_match.group(1)},
+            format='json',
+        )
+        self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+        user = User.objects.get(username='brevo_user')
+        self.assertTrue(user.is_active)
+        self.assertTrue(user.is_email_verified)
+
+    @override_settings(DEFAULT_FROM_EMAIL='GreenNest Nursery <jun786junaid@gmail.com>', DEFAULT_FROM_NAME='')
+    def test_brevo_parses_display_name_from_default_from_email(self):
+        mock_response = MagicMock()
+        mock_response.status_code = 201
+        mock_response.json.return_value = {'messageId': '<msg-456@brevo.test>'}
+
+        with patch('config.email_backends.requests.post', return_value=mock_response) as mock_post:
+            reg_res = self.client.post(self.register_url, self.valid_payload, format='json')
+
+        self.assertEqual(reg_res.status_code, status.HTTP_201_CREATED)
+        sender = mock_post.call_args.kwargs['json']['sender']
+        self.assertEqual(sender, {'email': 'jun786junaid@gmail.com', 'name': 'GreenNest Nursery'})
+
+    @override_settings(BREVO_API_KEY='')
+    def test_registration_rolls_back_when_brevo_api_key_missing(self):
+        res = self.client.post(self.register_url, self.valid_payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertIn('not configured', res.data['detail'].lower())
+        self.assertFalse(User.objects.filter(username='brevo_user').exists())
+
+    def test_registration_rolls_back_on_brevo_timeout_and_never_logs_api_key(self):
+        with self.assertLogs('config.email_backends', level='ERROR') as captured:
+            with patch(
+                'config.email_backends.requests.post',
+                side_effect=requests.exceptions.Timeout('timed out'),
+            ):
+                res = self.client.post(self.register_url, self.valid_payload, format='json')
+
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertFalse(User.objects.filter(username='brevo_user').exists())
+        joined_logs = '\n'.join(captured.output)
+        self.assertNotIn('xkeysib-test-secret-never-logged', joined_logs)
+
+    def test_registration_rolls_back_on_brevo_auth_error(self):
+        mock_response = MagicMock()
+        mock_response.status_code = 401
+        mock_response.json.return_value = {'code': 'unauthorized', 'message': 'Key not found'}
+
+        with self.assertLogs('config.email_backends', level='ERROR') as captured:
+            with patch('config.email_backends.requests.post', return_value=mock_response):
+                res = self.client.post(self.register_url, self.valid_payload, format='json')
+
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertIn('authentication failed', res.data['detail'].lower())
+        self.assertFalse(User.objects.filter(username='brevo_user').exists())
+        joined_logs = '\n'.join(captured.output)
+        self.assertNotIn('xkeysib-test-secret-never-logged', joined_logs)
+
+    def test_registration_rolls_back_on_brevo_server_error(self):
+        mock_response = MagicMock()
+        mock_response.status_code = 500
+        mock_response.json.return_value = {'code': 'internal_error'}
+
+        with patch('config.email_backends.requests.post', return_value=mock_response):
+            res = self.client.post(self.register_url, self.valid_payload, format='json')
+
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertFalse(User.objects.filter(username='brevo_user').exists())

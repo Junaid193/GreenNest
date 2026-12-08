@@ -306,8 +306,21 @@ if RENDER_HOST:
 
 
 # ============================================================
-# EMAIL / GMAIL SMTP CONFIGURATION
+# EMAIL CONFIGURATION (BREVO TRANSACTIONAL API + SMTP FALLBACK)
 # ============================================================
+
+BREVO_API_KEY = os.environ.get("BREVO_API_KEY", "").strip()
+
+BREVO_API_URL = (
+    os.environ.get("BREVO_API_URL", "https://api.brevo.com/v3/smtp/email").strip()
+    or "https://api.brevo.com/v3/smtp/email"
+)
+
+BREVO_TIMEOUT = int(os.environ.get("BREVO_TIMEOUT", 15))
+
+DEFAULT_FROM_NAME = (
+    os.environ.get("DEFAULT_FROM_NAME", "GreenNest").strip() or "GreenNest"
+)
 
 EMAIL_HOST = os.environ.get(
     "EMAIL_HOST", "smtp.gmail.com"
@@ -337,14 +350,22 @@ EMAIL_TIMEOUT = int(
     os.environ.get("EMAIL_TIMEOUT", 15)
 )
 
-EMAIL_BACKEND = os.environ.get(
-    "EMAIL_BACKEND",
+_ENV_EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "").strip()
+if BREVO_API_KEY and _ENV_EMAIL_BACKEND in (
+    "",
     "django.core.mail.backends.smtp.EmailBackend",
-)
+    "config.email_backends.BrevoEmailBackend",
+):
+    EMAIL_BACKEND = "config.email_backends.BrevoEmailBackend"
+else:
+    EMAIL_BACKEND = (
+        _ENV_EMAIL_BACKEND or "django.core.mail.backends.smtp.EmailBackend"
+    )
 
-DEFAULT_FROM_EMAIL = os.environ.get(
-    "DEFAULT_FROM_EMAIL",
-    EMAIL_HOST_USER or "noreply@greennest.local",
+DEFAULT_FROM_EMAIL = (
+    os.environ.get("DEFAULT_FROM_EMAIL", "").strip()
+    or EMAIL_HOST_USER
+    or "noreply@greennest.local"
 )
 
 ADMIN_NOTIFICATION_EMAIL = os.environ.get(
