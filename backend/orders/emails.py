@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.html import escape
 
+from config.email_backends import BrevoEmailError
 from .models import Order, SellerSubOrder
 
 logger = logging.getLogger(__name__)
@@ -156,10 +157,15 @@ def _build_items_html_and_text(items) -> tuple[str, str]:
 
 
 def send_admin_order_notification(order: Order) -> bool:
-    admin_email = (getattr(settings, 'ADMIN_NOTIFICATION_EMAIL', '') or '').strip()
-    if not admin_email:
+    raw_admin_emails = (
+        getattr(settings, 'ORDER_NOTIFICATION_EMAIL', '')
+        or getattr(settings, 'ADMIN_NOTIFICATION_EMAIL', '')
+        or ''
+    ).strip()
+    admin_recipients = [addr.strip() for addr in raw_admin_emails.split(',') if addr.strip()]
+    if not admin_recipients:
         logger.warning(
-            'Admin order notification skipped for %s: ADMIN_NOTIFICATION_EMAIL is not configured.',
+            'Admin order notification skipped for %s: ORDER_NOTIFICATION_EMAIL is not configured.',
             order.order_number,
         )
         return False
@@ -170,6 +176,21 @@ def send_admin_order_notification(order: Order) -> bool:
         ).get(pk=order.pk)
         if locked.admin_notified_at is not None:
             return False
+        if (
+            locked.order_status == Order.OrderStatus.CANCELLED
+            or locked.payment_status == Order.PaymentStatus.FAILED
+            or (
+                locked.payment_method == Order.PaymentMethod.RAZORPAY
+                and locked.payment_status != Order.PaymentStatus.PAID
+            )
+        ):
+            logger.info(
+                'Admin order notification skipped for %s (order_status=%s, payment_status=%s).',
+                locked.order_number,
+                locked.order_status,
+                locked.payment_status,
+            )
+            return False
 
         order_time = timezone.localtime(locked.created_at).strftime('%d %b %Y, %I:%M %p')
         customer_name = (
@@ -178,7 +199,9 @@ def send_admin_order_notification(order: Order) -> bool:
             or locked.user.username
         )
         customer_email = locked.user.email or 'N/A'
-        customer_phone = locked.user.phone_number or locked.shipping_phone_number
+        customer_phone = (locked.user.phone_number or locked.shipping_phone_number or '').strip()
+        phone_display = customer_phone or 'Not provided'
+        delivery_instructions = (getattr(locked, 'delivery_instructions', '') or '').strip()
         payment = getattr(locked, 'payment', None)
         txn_id = payment.razorpay_payment_id if payment and payment.razorpay_payment_id else 'N/A'
         address_lines = _build_address_lines(locked)
@@ -186,16 +209,32 @@ def send_admin_order_notification(order: Order) -> bool:
 
         subject = f'New Order Received – GreenNest | Order #{locked.order_number}'
         intro = (
-            f'Order #{locked.order_number} was placed on {order_time}. '
+            f'Order #{locked.order_number} (Order ID: {locked.id}) was placed on {order_time}. '
             'Review the full customer, delivery, product, and payment breakdown below.'
+        )
+
+        instructions_html = (
+            f"""
+        <div style="background:#FFFBF0;border:1px solid #F0DFB4;border-radius:12px;padding:14px;margin-bottom:18px;">
+          <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#8A5A12;margin-bottom:4px;">Customer Delivery Instructions</div>
+          <div style="font-size:13px;line-height:1.5;color:#31463A;">{escape(delivery_instructions)}</div>
+        </div>"""
+            if delivery_instructions
+            else ''
+        )
+        instructions_text = (
+            f'\nDelivery Instructions:\n{delivery_instructions}\n'
+            if delivery_instructions
+            else ''
         )
 
         body_html = f"""
         <div style="background:#F8F7F1;border-radius:12px;padding:16px;margin-bottom:18px;">
           <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#234B35;margin-bottom:8px;">Order &amp; Payment Details</div>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="4" style="font-size:13px;">
+            <tr><td style="color:#5C6B62;">Order ID:</td><td align="right"><strong>#{locked.id}</strong></td></tr>
             <tr><td style="color:#5C6B62;">Order Number:</td><td align="right"><strong>{escape(locked.order_number)}</strong></td></tr>
-            <tr><td style="color:#5C6B62;">Date &amp; Time:</td><td align="right">{escape(order_time)}</td></tr>
+            <tr><td style="color:#5C6B62;">Order Date:</td><td align="right">{escape(order_time)}</td></tr>
             <tr><td style="color:#5C6B62;">Order Status:</td><td align="right"><strong>{escape(locked.order_status)}</strong></td></tr>
             <tr><td style="color:#5C6B62;">Payment Method:</td><td align="right">{escape(locked.payment_method)}</td></tr>
             <tr><td style="color:#5C6B62;">Payment Status:</td><td align="right"><strong>{escape(locked.payment_status)}</strong></td></tr>
@@ -210,7 +249,7 @@ def send_admin_order_notification(order: Order) -> bool:
               <div style="font-size:13px;line-height:1.5;">
                 <strong>{escape(customer_name)}</strong><br/>
                 Email: {escape(customer_email)}<br/>
-                Phone: {escape(customer_phone)}
+                Phone: {escape(phone_display)}
               </div>
             </td>
             <td width="4%"></td>
@@ -222,6 +261,7 @@ def send_admin_order_notification(order: Order) -> bool:
             </td>
           </tr>
         </table>
+        {instructions_html}
 
         <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#234B35;">Ordered Products</div>
         {items_html}
@@ -239,18 +279,22 @@ def send_admin_order_notification(order: Order) -> bool:
 
         text_body = (
             f'You have received a new order on GreenNest!\n\n'
+            f'Order ID: #{locked.id}\n'
             f'Order Number: {locked.order_number}\n'
-            f'Date & Time: {order_time}\n'
+            f'Order Date: {order_time}\n'
             f'Order Status: {locked.order_status}\n'
             f'Payment Method: {locked.payment_method} ({locked.payment_status})\n'
             f'Transaction ID: {txn_id}\n\n'
-            f'Customer: {customer_name} | {customer_email} | {customer_phone}\n\n'
-            f'Delivery Address:\n' + '\n'.join(address_lines) + '\n\n'
+            f'Customer Name: {customer_name}\n'
+            f'Customer Email: {customer_email}\n'
+            f'Customer Phone: {phone_display}\n\n'
+            f'Delivery Address:\n' + '\n'.join(address_lines) + '\n'
+            f'{instructions_text}\n'
             f'Ordered Products:\n{items_text}\n\n'
             f'Subtotal: {_format_inr(locked.subtotal)}\n'
-            f'Discount: -{_format_inr(locked.discount_amount)}\n'
+            f'Discounts: -{_format_inr(locked.discount_amount)}\n'
             f'Tax: {_format_inr(locked.tax_amount)}\n'
-            f'Delivery: {_format_inr(locked.delivery_charge)}\n'
+            f'Shipping / Delivery Charges: {_format_inr(locked.delivery_charge)}\n'
             f'Final Total: {_format_inr(locked.total_amount)}\n'
         )
 
@@ -266,21 +310,23 @@ def send_admin_order_notification(order: Order) -> bool:
                 subject=subject,
                 text_body=text_body,
                 html_body=html_body,
-                recipients=[admin_email],
+                recipients=admin_recipients,
             )
             if sent:
                 locked.admin_notified_at = timezone.now()
                 locked.last_email_error = ''
                 locked.save(update_fields=['admin_notified_at', 'last_email_error', 'updated_at'])
+                logger.info('Admin order notification sent for order %s.', locked.order_number)
                 return True
             return False
         except (smtplib.SMTPException, OSError, TimeoutError, Exception) as exc:
-            logger.exception(
-                'Failed to send admin order notification for %s: %s',
+            logger.error(
+                'Failed to send admin order notification for order %s (%s).',
                 locked.order_number,
                 exc.__class__.__name__,
             )
-            locked.last_email_error = f'Admin email failed: {exc}'[:500]
+            safe_reason = exc.detail if isinstance(exc, BrevoEmailError) else exc.__class__.__name__
+            locked.last_email_error = f'Admin email failed: {safe_reason}'[:500]
             locked.save(update_fields=['last_email_error', 'updated_at'])
             return False
 

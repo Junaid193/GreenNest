@@ -18,6 +18,7 @@ from cart.models import Cart, CartItem
 from categories.models import Category
 from products.models import Product
 from sellers.models import SellerProfile
+from .emails import send_admin_order_notification
 from .models import Order, SellerSubOrder
 
 
@@ -26,6 +27,7 @@ from .models import Order, SellerSubOrder
     RAZORPAY_KEY_ID='rzp_test_key123',
     RAZORPAY_KEY_SECRET='rzp_test_secret456',
     RAZORPAY_WEBHOOK_SECRET='rzp_webhook_secret789',
+    ORDER_NOTIFICATION_EMAIL='',
     ADMIN_NOTIFICATION_EMAIL='owner-notify@greennest.test',
     DEFAULT_FROM_EMAIL='noreply@greennest.test',
 )
@@ -599,3 +601,143 @@ class MultiSellerOrdersRazorpayReviewsTests(APITestCase):
             self.assertEqual(payload['sender'], {'email': 'jun786junaid@gmail.com', 'name': 'GreenNest'})
             self.assertTrue(payload.get('textContent'))
             self.assertTrue(payload.get('htmlContent'))
+
+    @override_settings(
+        ORDER_NOTIFICATION_EMAIL='jun786junaid@gmail.com',
+        ADMIN_NOTIFICATION_EMAIL='',
+    )
+    def test_order_notification_email_env_var_and_complete_details(self):
+        self._auth_as('buyer_one', 'BuyerPassword123!')
+
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(
+                reverse('checkout-create'),
+                {'address_id': self.address.id, 'payment_method': 'COD'},
+                format='json',
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(order_number=res.data['order']['order_number'])
+
+        admin_emails = [m for m in mail.outbox if m.to == ['jun786junaid@gmail.com']]
+        self.assertEqual(len(admin_emails), 1)
+        msg = admin_emails[0]
+        html = msg.alternatives[0][0]
+
+        for expected in (
+            f'#{order.id}',
+            order.order_number,
+            'Aarav Sharma',
+            'buyer@greennest.test',
+            '+919876543210',
+            'Apt 12',
+            'MG Road',
+            'Near Cubbon Park',
+            'Bengaluru',
+            'Karnataka',
+            '560001',
+            'Monstera',
+            'Peace Lily',
+            'Rs. 500.00',
+            'Rs. 300.00',
+            'Rs. 800.00',
+            'Rs. 100.00',
+            'Rs. 79.00',
+            'Rs. 879.00',
+            'COD',
+            'PENDING',
+        ):
+            self.assertIn(expected, msg.body)
+            self.assertIn(expected, html)
+
+    @override_settings(ORDER_NOTIFICATION_EMAIL='jun786junaid@gmail.com')
+    def test_admin_notification_skips_failed_unpaid_razorpay_and_cancelled_orders_and_prevents_duplicates(self):
+        self._auth_as('buyer_one', 'BuyerPassword123!')
+        mock_client = MagicMock()
+        mock_client.order.create.return_value = {
+            'id': 'order_rzp_guard_1',
+            'amount': 87900,
+            'currency': 'INR',
+        }
+
+        with self.captureOnCommitCallbacks(execute=True):
+            with patch('orders.services.razorpay.Client', return_value=mock_client):
+                res = self.client.post(
+                    reverse('payment-create-order'),
+                    {'address_id': self.address.id},
+                    format='json',
+                )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(order_number=res.data['order_number'])
+
+        # Unpaid/pending Razorpay order must NOT send admin notification
+        self.assertFalse(send_admin_order_notification(order))
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Failed Razorpay order must NOT send admin notification
+        order.payment_status = Order.PaymentStatus.FAILED
+        order.save(update_fields=['payment_status'])
+        self.assertFalse(send_admin_order_notification(order))
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Cancelled order must NOT send admin notification
+        order.payment_status = Order.PaymentStatus.PENDING
+        order.order_status = Order.OrderStatus.CANCELLED
+        order.save(update_fields=['payment_status', 'order_status'])
+        self.assertFalse(send_admin_order_notification(order))
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Confirmed Razorpay payment sends exactly once and prevents duplicates
+        order.order_status = Order.OrderStatus.PENDING
+        order.save(update_fields=['order_status'])
+        valid_sig = hmac.new(
+            b'rzp_test_secret456',
+            b'order_rzp_guard_1|pay_rzp_guard_1',
+            hashlib.sha256,
+        ).hexdigest()
+        with self.captureOnCommitCallbacks(execute=True):
+            verify_res = self.client.post(
+                reverse('payment-verify'),
+                {
+                    'razorpay_order_id': 'order_rzp_guard_1',
+                    'razorpay_payment_id': 'pay_rzp_guard_1',
+                    'razorpay_signature': valid_sig,
+                },
+                format='json',
+            )
+        self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len([m for m in mail.outbox if m.to == ['jun786junaid@gmail.com']]), 1)
+
+        # Direct retry must be blocked by admin_notified_at
+        order.refresh_from_db()
+        self.assertIsNotNone(order.admin_notified_at)
+        self.assertFalse(send_admin_order_notification(order))
+        self.assertEqual(len([m for m in mail.outbox if m.to == ['jun786junaid@gmail.com']]), 1)
+
+    @override_settings(
+        EMAIL_BACKEND='config.email_backends.BrevoEmailBackend',
+        BREVO_API_KEY='xkeysib-super-secret-admin-test',
+        DEFAULT_FROM_EMAIL='jun786junaid@gmail.com',
+        DEFAULT_FROM_NAME='GreenNest',
+        ORDER_NOTIFICATION_EMAIL='jun786junaid@gmail.com',
+    )
+    def test_admin_notification_logs_safely_on_brevo_failure_without_exposing_secrets(self):
+        self._auth_as('buyer_one', 'BuyerPassword123!')
+        mock_response = MagicMock()
+        mock_response.status_code = 401
+        mock_response.json.return_value = {'code': 'unauthorized'}
+
+        with self.assertLogs('orders.emails', level='ERROR') as captured_logs:
+            with patch('config.email_backends.requests.post', return_value=mock_response):
+                with self.captureOnCommitCallbacks(execute=True):
+                    res = self.client.post(
+                        reverse('checkout-create'),
+                        {'address_id': self.address.id, 'payment_method': 'COD'},
+                        format='json',
+                    )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(order_number=res.data['order']['order_number'])
+        self.assertIsNone(order.admin_notified_at)
+        self.assertTrue(order.last_email_error)
+        joined_logs = '\n'.join(captured_logs.output)
+        self.assertNotIn('xkeysib-super-secret-admin-test', joined_logs)

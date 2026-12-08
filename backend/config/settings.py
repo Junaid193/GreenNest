@@ -368,9 +368,13 @@ DEFAULT_FROM_EMAIL = (
     or "noreply@greennest.local"
 )
 
+ORDER_NOTIFICATION_EMAIL = os.environ.get(
+    "ORDER_NOTIFICATION_EMAIL", ""
+).strip()
+
 ADMIN_NOTIFICATION_EMAIL = os.environ.get(
     "ADMIN_NOTIFICATION_EMAIL", ""
-)
+).strip()
 
 
 # ============================================================
