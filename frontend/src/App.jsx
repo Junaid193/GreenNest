@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
+import { ToastProvider } from './context/ToastContext';
 import { WishlistProvider } from './context/WishlistContext';
 import StoreLayout from './components/layout/StoreLayout';
 import ProtectedRoute from './components/common/ProtectedRoute';
@@ -28,9 +29,10 @@ import OrderDetailPage from './pages/OrderDetailPage';
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <CartProvider>
-          <WishlistProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <CartProvider>
+            <WishlistProvider>
             <Routes>
               <Route element={<StoreLayout />}>
                 <Route path="/" element={<HomePage />} />
@@ -120,9 +122,10 @@ export default function App() {
                 />
               </Route>
             </Routes>
-          </WishlistProvider>
-        </CartProvider>
-      </AuthProvider>
+            </WishlistProvider>
+          </CartProvider>
+        </AuthProvider>
+      </ToastProvider>
     </BrowserRouter>
   );
 }

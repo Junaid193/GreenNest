@@ -13,12 +13,12 @@ export default function StoreLayout() {
     location.pathname !== '/checkout';
 
   return (
-    <div className="flex min-h-screen flex-col bg-cream text-ink">
+    <div className="flex min-h-screen flex-col bg-[#F5F0E5] text-[#252B23]">
       <Navbar />
       {showPhoneNotice && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900">
+        <div className="border-b border-[#C89B55]/30 bg-[#F3EFE6] px-4 py-2 text-center text-xs text-[#252B23]">
           Please add a mobile number to your profile before placing an order.{' '}
-          <Link to="/profile" className="font-semibold text-forest underline hover:text-forest-dark">
+          <Link to="/profile" className="font-semibold text-[#123D25] underline hover:text-[#1B472A]">
             Update Mobile Number
           </Link>
         </div>

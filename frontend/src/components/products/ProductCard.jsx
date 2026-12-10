@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Heart, ShoppingBag, Sun, PawPrint, Check, Star } from 'lucide-react';
+import { Check, Heart, ShoppingCart, Star } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useWishlist } from '../../context/WishlistContext';
-import { formatPrice, getPrimaryImage, getSunlightLabel, parseApiError } from '../../utils/formatters';
+import { useToast } from '../../context/ToastContext';
+import { formatPrice, getPrimaryImage, parseApiError } from '../../utils/formatters';
 import PlantImage from '../common/PlantImage';
 
-export default function ProductCard({ product }) {
+export default function ProductCard({ product, badgeLabel = '' }) {
   const { isAuthenticated } = useAuth();
   const { addToCart } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
+  const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -25,6 +27,25 @@ export default function ProductCard({ product }) {
   const effectivePrice = product.discount_price || product.price;
   const hasDiscount =
     Boolean(product.discount_price) && Number(product.discount_price) < Number(product.price);
+  const discountPercent = hasDiscount
+    ? Math.round(((Number(product.price) - Number(product.discount_price)) / Number(product.price)) * 100)
+    : 0;
+
+  let pillText = badgeLabel;
+  let pillTone = 'bg-[#123D25] text-white';
+  if (outOfStock) {
+    pillText = 'Out of Stock';
+    pillTone = 'bg-[#252B23]/85 text-white';
+  } else if (hasDiscount && discountPercent > 0) {
+    pillText = `${discountPercent}% Off`;
+    pillTone = 'bg-[#1B472A] text-white';
+  } else if (!pillText && product.is_featured) {
+    pillText = 'Featured';
+    pillTone = 'bg-[#123D25] text-white';
+  } else if (!pillText && product.review_count >= 3) {
+    pillText = 'Popular';
+    pillTone = 'bg-[#1B472A] text-white';
+  }
 
   const handleAddToCart = async (e) => {
     e.preventDefault();
@@ -40,9 +61,12 @@ export default function ProductCard({ product }) {
     try {
       await addToCart(product.id, 1);
       setAddedFeedback(true);
+      toast.success('Added to cart', product.name);
       setTimeout(() => setAddedFeedback(false), 1800);
     } catch (err) {
-      setErrorMsg(parseApiError(err, 'Could not add to cart.'));
+      const msg = parseApiError(err, 'Could not add to cart.');
+      setErrorMsg(msg);
+      toast.error('Could not add to cart', msg);
     } finally {
       setAdding(false);
     }
@@ -59,129 +83,99 @@ export default function ProductCard({ product }) {
 
     setTogglingWish(true);
     try {
-      await toggleWishlist(product.id);
+      const saved = await toggleWishlist(product.id);
+      toast.info(saved ? 'Saved to wishlist' : 'Removed from wishlist', product.name);
+    } catch (err) {
+      toast.error('Wishlist update failed', parseApiError(err));
     } finally {
       setTogglingWish(false);
     }
   };
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-forest/10 bg-white transition duration-300 hover:-translate-y-0.5 hover:shadow-md">
-      <Link to={`/products/${product.slug}`} className="relative block aspect-[4/4.3] overflow-hidden bg-cream-dark">
+    <article className="group flex flex-col overflow-hidden rounded-2xl border border-[#252B23]/8 bg-white shadow-[0_2px_12px_rgba(18,61,37,0.04)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(18,61,37,0.08)]">
+      <Link
+        to={`/products/${product.slug}`}
+        className="relative block aspect-[4/3.5] overflow-hidden bg-[#EFECE3]"
+      >
         <PlantImage
           src={imageSrc}
           alt={product.name}
           className="h-full w-full transition duration-500 group-hover:scale-105"
         />
 
-        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-          {hasDiscount && (
-            <span className="rounded-full bg-terracotta px-2.5 py-1 text-[11px] font-semibold tracking-wide text-white shadow-sm">
-              Save {Math.round(((Number(product.price) - Number(product.discount_price)) / Number(product.price)) * 100)}%
-            </span>
-          )}
-          {product.is_featured && (
-            <span className="rounded-full bg-forest/90 px-2.5 py-1 text-[11px] font-medium text-cream shadow-sm">
-              Featured
-            </span>
-          )}
-          {outOfStock && (
-            <span className="rounded-full bg-ink/80 px-2.5 py-1 text-[11px] font-medium text-white">
-              Out of Stock
-            </span>
-          )}
-        </div>
+        {pillText && (
+          <span
+            className={`absolute top-3 left-3 rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-wide shadow-xs ${pillTone}`}
+          >
+            {pillText}
+          </span>
+        )}
 
         <button
           type="button"
           onClick={handleWishlist}
           disabled={togglingWish}
           aria-label={wishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
-          className={`absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full border transition ${
+          className={`absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full shadow-xs transition ${
             wishlisted
-              ? 'border-terracotta bg-terracotta text-white shadow-sm'
-              : 'border-white/70 bg-white/85 text-forest hover:bg-white'
+              ? 'bg-[#C89B55] text-white'
+              : 'bg-white/95 text-[#252B23] hover:bg-white hover:text-[#123D25]'
           }`}
         >
           <Heart className={`h-4 w-4 ${wishlisted ? 'fill-current' : ''}`} />
         </button>
       </Link>
 
-      <div className="flex flex-1 flex-col p-4">
-        <div className="flex items-center justify-between gap-2 text-xs text-muted">
-          <span className="truncate font-medium uppercase tracking-wider text-forest/75">
-            {product.category_name || 'Plants'}
-          </span>
-          {product.pet_safe && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-forest" title="Pet Friendly">
-              <PawPrint className="h-3 w-3" />
-              Pet safe
-            </span>
-          )}
-        </div>
-
-        <Link to={`/products/${product.slug}`} className="mt-1.5 block">
-          <h3 className="font-display text-lg font-semibold leading-snug text-ink capitalize transition group-hover:text-forest">
+      <div className="flex flex-1 flex-col p-3.5 sm:p-4">
+        <Link to={`/products/${product.slug}`} className="block">
+          <h3 className="line-clamp-1 font-sans text-[15px] font-semibold leading-snug text-[#252B23] capitalize transition group-hover:text-[#123D25]">
             {product.name}
           </h3>
-          {product.scientific_name && (
-            <p className="mt-0.5 truncate text-xs italic text-muted">{product.scientific_name}</p>
-          )}
+          <p className="mt-0.5 min-h-4 truncate text-xs italic text-[#77736A]">
+            {product.scientific_name || product.category_name || 'Botanical specimen'}
+          </p>
         </Link>
 
-        {product.seller_store_name && (
-          <p className="mt-1 truncate text-xs font-medium text-forest/80">
-            By {product.seller_store_name}
-          </p>
-        )}
+        {errorMsg && <p className="mt-1.5 text-[11px] text-red-600">{errorMsg}</p>}
 
-        <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted">
-          {product.sunlight && (
-            <span className="inline-flex items-center gap-1">
-              <Sun className="h-3.5 w-3.5 text-terracotta" />
-              {getSunlightLabel(product.sunlight)}
+        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+          <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-[15px] font-bold text-[#252B23]">
+              {formatPrice(effectivePrice)}
             </span>
-          )}
-          {product.review_count > 0 && (
-            <span className="inline-flex items-center gap-1 font-medium text-ink">
-              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-              {product.average_rating} ({product.review_count})
-            </span>
-          )}
-        </div>
-
-        <div className="mt-auto pt-4">
-          <div className="flex items-baseline gap-2">
-            <span className="text-lg font-bold text-forest">{formatPrice(effectivePrice)}</span>
             {hasDiscount && (
-              <span className="text-sm text-muted line-through">{formatPrice(product.price)}</span>
+              <span className="text-xs text-[#77736A] line-through">
+                {formatPrice(product.price)}
+              </span>
+            )}
+            {product.review_count > 0 && (
+              <span className="inline-flex items-center gap-1 text-xs text-[#77736A]">
+                <Star className="h-3.5 w-3.5 fill-[#C89B55] text-[#C89B55]" />
+                <span className="font-medium text-[#252B23]">{product.average_rating}</span>
+                <span>({product.review_count})</span>
+              </span>
             )}
           </div>
-
-          {errorMsg && <p className="mt-1.5 text-xs text-red-600">{errorMsg}</p>}
 
           <button
             type="button"
             onClick={handleAddToCart}
             disabled={outOfStock || adding}
-            className={`mt-3 flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium transition ${
+            aria-label={outOfStock ? `${product.name} unavailable` : `Add ${product.name} to cart`}
+            title={outOfStock ? 'Out of stock' : 'Add to cart'}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition ${
               outOfStock
-                ? 'cursor-not-allowed bg-cream-dark text-muted'
+                ? 'cursor-not-allowed bg-[#EAE3D3] text-[#77736A]'
                 : addedFeedback
-                  ? 'bg-sage/40 text-forest-dark'
-                  : 'bg-forest text-cream hover:bg-forest-dark'
+                  ? 'bg-[#78966A] text-white'
+                  : 'bg-[#123D25] text-white hover:bg-[#1B472A]'
             }`}
           >
             {addedFeedback ? (
-              <>
-                <Check className="h-4 w-4" />
-                Added to Cart
-              </>
+              <Check className="h-4 w-4" />
             ) : (
-              <>
-                <ShoppingBag className="h-4 w-4" />
-                {outOfStock ? 'Unavailable' : adding ? 'Adding...' : 'Add to Cart'}
-              </>
+              <ShoppingCart className="h-4 w-4" />
             )}
           </button>
         </div>
