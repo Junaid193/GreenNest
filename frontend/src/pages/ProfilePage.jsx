@@ -1,8 +1,42 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, MapPin, Package, ShoppingBag, User } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  Heart,
+  MapPin,
+  Package,
+  ShieldAlert,
+  ShoppingBag,
+  Store,
+  User,
+  XCircle,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { parseApiError, validateMobileNumber } from '../utils/formatters';
+
+const SELLER_STATUS_META = {
+  PENDING: {
+    label: 'Pending approval',
+    tone: 'border-amber-200 bg-amber-50 text-amber-900',
+    icon: Clock,
+  },
+  APPROVED: {
+    label: 'Approved',
+    tone: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+    icon: CheckCircle2,
+  },
+  REJECTED: {
+    label: 'Rejected',
+    tone: 'border-red-200 bg-red-50 text-red-800',
+    icon: XCircle,
+  },
+  SUSPENDED: {
+    label: 'Suspended',
+    tone: 'border-stone-300 bg-stone-100 text-stone-800',
+    icon: ShieldAlert,
+  },
+};
 
 export default function ProfilePage() {
   const { user, updateProfile, logout } = useAuth();
@@ -45,6 +79,12 @@ export default function ProfilePage() {
       setSaving(false);
     }
   };
+
+  const sellerStatusMeta =
+    user?.role === 'SELLER' && user?.seller_status
+      ? SELLER_STATUS_META[user.seller_status]
+      : null;
+  const SellerStatusIcon = sellerStatusMeta?.icon;
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8">
@@ -139,6 +179,37 @@ export default function ProfilePage() {
         </div>
 
         <div className="space-y-4 md:col-span-5">
+          {sellerStatusMeta && SellerStatusIcon && (
+            <Link
+              to="/seller/dashboard"
+              className={`flex items-start gap-3 rounded-2xl border p-5 transition hover:brightness-[0.99] ${sellerStatusMeta.tone}`}
+            >
+              <SellerStatusIcon className="mt-0.5 h-5 w-5 shrink-0" />
+              <div>
+                <p className="font-semibold">Seller application: {sellerStatusMeta.label}</p>
+                <p className="mt-0.5 text-xs leading-relaxed opacity-90">
+                  {user.business_name ? `${user.business_name} • ` : ''}
+                  Open your Seller Hub to review the application status and store details.
+                </p>
+              </div>
+            </Link>
+          )}
+
+          {user?.role === 'CUSTOMER' && (
+            <Link
+              to="/seller/register"
+              className="flex items-start gap-3 rounded-2xl border border-forest/10 bg-white p-5 transition hover:border-forest/30"
+            >
+              <Store className="mt-0.5 h-5 w-5 shrink-0 text-forest" />
+              <div>
+                <p className="font-semibold text-ink">Become a Seller</p>
+                <p className="mt-0.5 text-xs text-muted">
+                  Apply to open your nursery store on GreenNest.
+                </p>
+              </div>
+            </Link>
+          )}
+
           <Link
             to="/cart"
             className="flex items-center gap-3 rounded-2xl border border-forest/10 bg-white p-5 transition hover:border-forest/30"

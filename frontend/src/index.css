@@ -1,28 +1,58 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-serif: "Playfair Display", Georgia, Cambria, serif;
 
-  --color-forest: #234B35;
-  --color-forest-dark: #193827;
-  --color-sage: #A8BFA5;
-  --color-cream: #F8F7F1;
-  --color-cream-dark: #EFECE2;
-  --color-terracotta: #C98260;
-  --color-terracotta-dark: #B56F4D;
-  --color-ink: #1A2E22;
-  --color-muted: #5C6B62;
+  /* Brand & Botanical Palette */
+  --color-forest: #123D25;
+  --color-forest-dark: #1B472A;
+  --color-cream: #F5F0E5;
+  --color-cream-dark: #EAE3D3;
+  --color-surface: #FFFFFF;
+  --color-surface-soft: #F3EFE6;
+  --color-sage: #78966A;
+  --color-gold: #C89B55;
+  --color-gold-dark: #B08440;
+  --color-ink: #252B23;
+  --color-muted: #77736A;
+
+  /* Compatibility aliases for incremental phase migration */
+  --color-terracotta: #C89B55;
+  --color-terracotta-dark: #B08440;
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: var(--color-cream);
     color: var(--color-ink);
+    overflow-x: hidden;
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-serif);
   }
+
+  button:not(:disabled),
+  a[href] {
+    cursor: pointer;
+  }
+}
+
+/* Reusable subtle botanical container & card helpers */
+.gn-container {
+  @apply mx-auto max-w-7xl px-4 sm:px-6 lg:px-8;
+}
+
+.gn-card {
+  @apply rounded-2xl border border-[#252B23]/10 bg-white shadow-[0_2px_12px_rgba(18,61,37,0.04)];
+}
+
+.gn-eyebrow {
+  @apply text-xs font-semibold uppercase tracking-[0.2em] text-[#77736A];
 }

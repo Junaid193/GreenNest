@@ -1,12 +1,16 @@
 import { Sprout } from 'lucide-react';
 
-export default function LoadingSpinner({ label = 'Loading...' }) {
+export default function LoadingSpinner({ label = 'Loading...', compact = false }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-sage/25 text-forest animate-pulse">
-        <Sprout className="h-5 w-5" />
+    <div
+      className={`flex flex-col items-center justify-center gap-3 text-center ${
+        compact ? 'py-6' : 'py-14'
+      }`}
+    >
+      <div className="relative flex h-12 w-12 items-center justify-center rounded-full border border-[#78966A]/30 bg-white text-[#123D25] shadow-xs">
+        <Sprout className="h-5 w-5 animate-pulse" />
       </div>
-      <p className="text-sm font-medium text-muted">{label}</p>
+      {label && <p className="text-sm font-medium text-[#77736A]">{label}</p>}
     </div>
   );
 }

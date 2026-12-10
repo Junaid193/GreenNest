@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Ban,
   Check,
   CheckCircle2,
+  ExternalLink,
   FolderTree,
   Package,
   Plus,
@@ -33,6 +35,17 @@ function StatusBadge({ status }) {
       {status}
     </span>
   );
+}
+
+function formatReviewDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 export default function AdminDashboardPage() {
@@ -369,6 +382,19 @@ export default function AdminDashboardPage() {
                         <p className="mt-2 text-xs text-red-700">
                           Note: {s.rejection_reason}
                         </p>
+                      )}
+                      <p className="mt-2 text-xs text-muted">
+                        {s.product_count ?? 0} product(s) • Applied {formatReviewDate(s.created_at)}
+                        {s.reviewed_at ? ` • Reviewed ${formatReviewDate(s.reviewed_at)}` : ''}
+                      </p>
+                      {s.approval_status === 'APPROVED' && s.business_slug && (
+                        <Link
+                          to={`/stores/${s.business_slug}`}
+                          className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-forest hover:underline"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          View public store
+                        </Link>
                       )}
                     </div>
 

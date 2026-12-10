@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   BarChart3,
@@ -8,6 +9,7 @@ import {
   Copy,
   CreditCard,
   Edit3,
+  ExternalLink,
   Image as ImageIcon,
   MessageSquare,
   Package,
@@ -60,6 +62,34 @@ const SIDEBAR_SECTIONS = [
   { id: 'reviews', label: 'Customer Reviews', icon: MessageSquare },
   { id: 'settings', label: 'Profile & Settings', icon: Settings },
 ];
+
+const NON_APPROVED_TAB_IDS = ['overview', 'store', 'settings'];
+
+const APPROVAL_STATUS_COPY = {
+  PENDING: {
+    title: 'Application under review',
+    body: 'Our admin team is reviewing your nursery application. You can finish your store profile while you wait. Product publishing unlocks once you are approved.',
+  },
+  REJECTED: {
+    title: 'Application needs attention',
+    body: 'Your application was not approved. Update your store details, then contact support to request another review. Product publishing stays locked until approval.',
+  },
+  SUSPENDED: {
+    title: 'Store suspended',
+    body: 'Your seller account has been suspended. Contact GreenNest support to resolve the issue before selling again.',
+  },
+};
+
+function formatReviewDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
 
 export default function SellerDashboardPage() {
   const [activeTab, setActiveTab] = useState('overview');
@@ -141,6 +171,15 @@ export default function SellerDashboardPage() {
   const profile = dashboard?.profile;
   const stats = dashboard?.stats;
   const isApproved = profile?.approval_status === 'APPROVED';
+  const visibleSections = isApproved
+    ? SIDEBAR_SECTIONS
+    : SIDEBAR_SECTIONS.filter((section) => NON_APPROVED_TAB_IDS.includes(section.id));
+
+  useEffect(() => {
+    if (!isApproved && !NON_APPROVED_TAB_IDS.includes(activeTab)) {
+      setActiveTab('overview');
+    }
+  }, [isApproved, activeTab]);
 
   const handleQuickStock = async (product, nextQty) => {
     if (nextQty < 0) return;
@@ -270,19 +309,30 @@ export default function SellerDashboardPage() {
           </div>
         </div>
 
-        {isApproved && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditingProduct(null);
-              setActiveTab('add-product');
-            }}
-            className="inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-sm font-semibold text-cream shadow-xs transition hover:bg-forest-dark"
-          >
-            <Plus className="h-4 w-4" />
-            Add Product
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {isApproved && profile?.business_slug && (
+            <Link
+              to={`/stores/${profile.business_slug}`}
+              className="inline-flex items-center gap-2 rounded-full border border-forest/20 bg-white px-5 py-2.5 text-sm font-semibold text-forest transition hover:bg-cream"
+            >
+              <ExternalLink className="h-4 w-4" />
+              View Public Store
+            </Link>
+          )}
+          {isApproved && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProduct(null);
+                setActiveTab('add-product');
+              }}
+              className="inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-sm font-semibold text-cream shadow-xs transition hover:bg-forest-dark"
+            >
+              <Plus className="h-4 w-4" />
+              Add Product
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Approval Status Banner */}
@@ -328,7 +378,7 @@ export default function SellerDashboardPage() {
         {/* Sidebar Navigation */}
         <aside className="lg:col-span-3">
           <nav className="flex flex-row gap-1.5 overflow-x-auto rounded-2xl border border-forest/10 bg-white p-2 lg:flex-col">
-            {SIDEBAR_SECTIONS.map(({ id, label, icon: Icon }) => (
+            {visibleSections.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -375,6 +425,44 @@ export default function SellerDashboardPage() {
                   </div>
                 ))}
               </div>
+
+              {!isApproved && (
+                <div
+                  role="status"
+                  className="rounded-2xl border border-amber-300 bg-amber-50 p-6 text-amber-950"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Clock className="h-5 w-5 text-amber-700" />
+                    <h2 className="font-display text-xl font-semibold text-amber-950">
+                      {APPROVAL_STATUS_COPY[profile?.approval_status]?.title || 'Application status'}
+                    </h2>
+                    <StatusBadge status={profile?.approval_status} />
+                  </div>
+                  <p className="mt-2 text-sm leading-relaxed">
+                    {APPROVAL_STATUS_COPY[profile?.approval_status]?.body ||
+                      'Your seller application is being reviewed by the GreenNest team.'}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-amber-900">
+                    {formatReviewDate(profile?.created_at) && (
+                      <span>Submitted: {formatReviewDate(profile.created_at)}</span>
+                    )}
+                    {formatReviewDate(profile?.reviewed_at) && (
+                      <span>Last reviewed: {formatReviewDate(profile.reviewed_at)}</span>
+                    )}
+                  </div>
+                  {profile?.rejection_reason && (
+                    <p className="mt-3 rounded-xl border border-red-200 bg-white/70 px-3 py-2 text-sm text-red-800">
+                      <strong>Admin note:</strong> {profile.rejection_reason}
+                    </p>
+                  )}
+                  {profile?.approval_status === 'PENDING' && (
+                    <p className="mt-3 text-xs text-amber-900">
+                      You can update your store profile and logo now. Product creation, inventory,
+                      orders, and analytics unlock automatically once an admin approves your store.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="rounded-2xl border border-forest/10 bg-white p-6">
                 <h2 className="font-display text-xl font-semibold text-ink">
