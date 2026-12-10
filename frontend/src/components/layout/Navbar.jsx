@@ -94,14 +94,14 @@ export default function Navbar() {
       ref={navRef}
       className="sticky top-0 z-40 border-b border-[#252B23]/8 bg-white/95 backdrop-blur-md"
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+      <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-3 sm:gap-3 sm:px-6 sm:py-3.5 lg:gap-4 lg:px-8">
         {/* Brand */}
-        <Link to="/" className="flex shrink-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#123D25]/10 text-[#123D25]">
-            <Leaf className="h-5 w-5 fill-[#123D25]/15" />
+        <Link to="/" className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#123D25]/10 text-[#123D25] sm:h-9 sm:w-9">
+            <Leaf className="h-4 w-4 fill-[#123D25]/15 sm:h-5 sm:w-5" />
           </span>
           <div className="leading-tight">
-            <span className="block font-display text-[21px] font-bold tracking-tight text-[#123D25]">
+            <span className="block font-display text-[18px] font-bold tracking-tight text-[#123D25] sm:text-[21px]">
               GreenNest
             </span>
             <span className="hidden text-[11px] font-medium text-[#77736A] sm:block">
@@ -110,8 +110,22 @@ export default function Navbar() {
           </div>
         </Link>
 
+        {/* Search: always beside the logo, flexible width */}
+        <div className="min-w-0 flex-1 lg:max-w-[26rem]">
+          <SearchBar
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onSubmit={handleSearchSubmit}
+            placeholder="Search plants..."
+            size="sm"
+          />
+        </div>
+
         {/* Desktop Nav */}
-        <nav aria-label="Main navigation" className="hidden items-center gap-6 lg:flex xl:gap-7">
+        <nav
+          aria-label="Main navigation"
+          className="hidden shrink-0 items-center gap-6 lg:ml-auto lg:flex xl:gap-7"
+        >
           <NavLink to="/" end className={navLinkClass}>
             Home
           </NavLink>
@@ -221,18 +235,8 @@ export default function Navbar() {
           </NavLink>
         </nav>
 
-        {/* Right Controls: Search + Actions */}
-        <div className="flex items-center gap-2 sm:gap-2.5">
-          <div className="hidden w-56 md:block xl:w-64">
-            <SearchBar
-              value={searchQuery}
-              onChange={setSearchQuery}
-              onSubmit={handleSearchSubmit}
-              placeholder="Search plants, categories..."
-              size="sm"
-            />
-          </div>
-
+        {/* Right Controls: Actions */}
+        <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2 lg:ml-0">
           {isSeller && (
             <Link
               to="/seller/dashboard"
@@ -255,7 +259,7 @@ export default function Navbar() {
           <Link
             to="/wishlist"
             aria-label="Wishlist"
-            className="relative flex h-9 w-9 items-center justify-center rounded-full text-[#252B23] transition hover:bg-[#F5F0E5] hover:text-[#123D25]"
+            className="relative hidden h-9 w-9 items-center justify-center rounded-full text-[#252B23] transition hover:bg-[#F5F0E5] hover:text-[#123D25] sm:flex"
           >
             <Heart className="h-[19px] w-[19px]" />
             {isAuthenticated && wishlistCount > 0 && (
@@ -405,16 +409,6 @@ export default function Navbar() {
       {/* Mobile & Tablet Drawer */}
       {mobileOpen && (
         <div className="border-t border-[#252B23]/10 bg-white px-4 py-4 lg:hidden">
-          <div className="mb-4 md:hidden">
-            <SearchBar
-              value={searchQuery}
-              onChange={setSearchQuery}
-              onSubmit={handleSearchSubmit}
-              placeholder="Search plants, categories..."
-              size="sm"
-            />
-          </div>
-
           <div className="flex flex-col gap-1">
             <Link
               to="/"
@@ -445,6 +439,12 @@ export default function Navbar() {
               className="rounded-xl px-3 py-2 text-sm font-medium text-[#252B23] hover:bg-[#F5F0E5]"
             >
               Contact
+            </Link>
+            <Link
+              to="/wishlist"
+              className="rounded-xl px-3 py-2 text-sm font-medium text-[#252B23] hover:bg-[#F5F0E5]"
+            >
+              Wishlist
             </Link>
 
             {canApplySeller && (

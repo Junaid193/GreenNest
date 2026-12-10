@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import Navbar from './Navbar';
@@ -6,6 +7,10 @@ import Footer from './Footer';
 export default function StoreLayout() {
   const { isAuthenticated, user } = useAuth();
   const location = useLocation();
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [location.pathname, location.search]);
   const showPhoneNotice =
     isAuthenticated &&
     Boolean(user?.requires_phone_number) &&

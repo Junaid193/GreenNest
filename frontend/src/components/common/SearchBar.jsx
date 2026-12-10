@@ -37,11 +37,14 @@ export default function SearchBar({
     }
   };
 
-  const paddingClass = size === 'sm' ? 'py-2 pr-9 pl-9 text-xs' : 'py-2.5 pr-9 pl-10 text-sm';
+  const paddingClass =
+    size === 'sm'
+      ? 'py-2 pr-9 pl-9 text-xs max-sm:pr-2.5 max-sm:pl-8'
+      : 'py-2.5 pr-9 pl-10 text-sm max-sm:pr-2.5 max-sm:pl-8';
 
   return (
     <form onSubmit={handleFormSubmit} className={`relative w-full ${className}`}>
-      <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#77736A]" />
+      <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#77736A] max-sm:left-2.5 max-sm:h-3.5 max-sm:w-3.5" />
       <input
         type="search"
         value={query}
@@ -55,7 +58,7 @@ export default function SearchBar({
           type="button"
           onClick={() => setQuery('')}
           aria-label="Clear search"
-          className="absolute top-1/2 right-3 -translate-y-1/2 rounded-full p-0.5 text-[#77736A] transition hover:bg-[#F5F0E5] hover:text-[#252B23]"
+          className="absolute top-1/2 right-3 -translate-y-1/2 rounded-full p-0.5 text-[#77736A] transition hover:bg-[#F5F0E5] hover:text-[#252B23] max-sm:hidden"
         >
           <X className="h-3.5 w-3.5" />
         </button>

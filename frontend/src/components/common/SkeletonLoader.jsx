@@ -21,22 +21,32 @@ export function ProductCardSkeleton() {
 export function CategoryCardSkeleton({ variant = 'pill' }) {
   if (variant === 'card') {
     return (
-      <div className="overflow-hidden rounded-2xl border border-[#252B23]/8 bg-white">
+      <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-[#252B23]/8 bg-white">
         <SkeletonBox className="aspect-[16/10] w-full rounded-none" />
-        <div className="space-y-2 p-5">
-          <SkeletonBox className="h-5 w-1/2 rounded-md" />
-          <SkeletonBox className="h-3.5 w-full rounded-md" />
+        <div className="flex flex-1 flex-col p-5">
+          <div className="flex items-center justify-between gap-2">
+            <SkeletonBox className="h-7 w-1/2 rounded-md" />
+            <SkeletonBox className="h-6 w-16 rounded-full" />
+          </div>
+          <div className="mt-2 min-h-[2.5rem] space-y-2">
+            <SkeletonBox className="h-3.5 w-full rounded-md" />
+            <SkeletonBox className="h-3.5 w-4/5 rounded-md" />
+          </div>
+          <div className="mt-auto pt-4">
+            <SkeletonBox className="h-4 w-28 rounded-md" />
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-[#252B23]/8 bg-[#F3EFE6]/70 p-2.5">
-      <SkeletonBox className="h-14 w-14 shrink-0 rounded-xl" />
-      <div className="flex-1 space-y-1.5">
-        <SkeletonBox className="h-3.5 w-20 rounded-md" />
-        <SkeletonBox className="h-3 w-14 rounded-md" />
+    <div className="flex items-center gap-4 rounded-2xl border border-[#252B23]/8 bg-white p-3.5 sm:p-4">
+      <SkeletonBox className="h-20 w-20 shrink-0 rounded-xl sm:h-24 sm:w-24" />
+      <div className="flex-1 space-y-2">
+        <SkeletonBox className="h-5 w-28 rounded-md" />
+        <SkeletonBox className="h-3 w-full rounded-md" />
+        <SkeletonBox className="h-3 w-16 rounded-md" />
       </div>
     </div>
   );
@@ -68,7 +78,7 @@ export default function SkeletonLoader({ count = 4, type = 'product', className 
 
   if (type === 'category-pill') {
     return (
-      <div className={`grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7 ${className}`}>
+      <div className={`grid gap-4 sm:grid-cols-2 lg:grid-cols-3 ${className}`}>
         {items.map((_, idx) => (
           <CategoryCardSkeleton key={idx} variant="pill" />
         ))}
@@ -78,7 +88,7 @@ export default function SkeletonLoader({ count = 4, type = 'product', className 
 
   if (type === 'category-card') {
     return (
-      <div className={`grid gap-6 sm:grid-cols-2 lg:grid-cols-3 ${className}`}>
+      <div className={`grid gap-5 sm:grid-cols-2 lg:grid-cols-3 ${className}`}>
         {items.map((_, idx) => (
           <CategoryCardSkeleton key={idx} variant="card" />
         ))}
