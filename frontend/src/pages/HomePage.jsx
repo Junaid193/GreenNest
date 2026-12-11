@@ -128,7 +128,7 @@ export default function HomePage() {
           {/* Left: copy + trust, always beside the image */}
           <div className="relative z-10 flex w-[48%] shrink-0 flex-col justify-center md:w-[45%]">
             {/* Copy: eyebrow, heading, description, actions */}
-            <div className="w-full px-4 pt-8 pb-6 md:pr-4 md:pb-0 md:pl-6 lg:pt-10 lg:pb-0 lg:pr-6 lg:pl-8 xl:pl-[max(2rem,calc((100vw-80rem)/2+2rem))]">
+            <div className="w-full px-4 pt-8 pb-6 md:pr-4 md:pb-0 md:pl-6 lg:pt-10 lg:pb-0 lg:pr-6 lg:pl-8 xl:pl-[max(2rem,calc((100vw-80rem)/2-1.5rem))]">
               <div className="inline-flex items-center gap-1.5 md:gap-3">
                 <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#77736A] md:text-[11px] md:tracking-[0.22em]">
                   Bring Nature Home
@@ -142,7 +142,7 @@ export default function HomePage() {
                 for a <span className="italic text-[#1B472A]">Happier Home</span>
               </h1>
 
-              <p className="mt-3 max-w-md text-xs leading-relaxed text-[#77736A] md:mt-3 md:text-[13px] lg:mt-4 lg:text-base">
+              <p className="mt-3 max-w-md text-xs leading-relaxed text-[#77736A] md:mt-3 md:text-[13px] lg:mt-4 lg:text-base xl:max-w-lg">
                 Discover a wide range of indoor, outdoor and low-maintenance plants for your space.
               </p>
 
@@ -164,7 +164,7 @@ export default function HomePage() {
             </div>
 
             {/* Trust Indicators grouped under the copy */}
-            <div className="w-full px-4 pb-6 md:pr-4 md:pl-6 md:pb-0 lg:pr-6 lg:pl-8 lg:pb-10">
+            <div className="w-full px-4 pb-6 md:pr-4 md:pl-6 md:pb-0 lg:pr-6 lg:pl-8 lg:pb-10 xl:pl-[max(2rem,calc((100vw-80rem)/2-1.5rem))]">
               <div className="grid max-w-lg grid-cols-1 gap-2 border-t border-[#252B23]/8 pt-4 sm:grid-cols-3 sm:gap-3 md:mt-6 md:gap-2.5 md:pt-5 lg:mt-8 lg:gap-5 lg:pt-6">
                 <div className="flex items-center gap-2">
                   <Sprout className="h-4 w-4 shrink-0 text-[#123D25] md:h-3.5 md:w-3.5 lg:h-5 lg:w-5" strokeWidth={1.7} />
@@ -212,7 +212,7 @@ export default function HomePage() {
       </section>
 
       {/* Shop by Category */}
-      <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
+      <section className="mx-auto max-w-[84rem] px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <h2 className="font-display text-2xl font-semibold tracking-tight text-[#252B23] sm:text-3xl">
             Shop by Category
@@ -248,7 +248,7 @@ export default function HomePage() {
       </section>
 
       {/* Featured Plants (Best Sellers / New Arrivals / Offers) */}
-      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6 lg:px-8">
+      <section className="mx-auto max-w-[84rem] px-4 pb-16 sm:px-6 lg:px-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="font-display text-2xl font-semibold tracking-tight text-[#252B23] sm:text-3xl">
             Featured Plants
@@ -332,7 +332,7 @@ export default function HomePage() {
       {/* New Arrivals & Special Offers Highlight (when catalog has items) */}
       {!loading && !error && (newArrivals.length > 0 || offerProducts.length > 0) && (
         <section className="border-t border-[#252B23]/8 bg-[#F5F0E5] py-14">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-[84rem] px-4 sm:px-6 lg:px-8">
             <div className="grid gap-6 lg:grid-cols-12">
               {/* Botanical Care Promise */}
               <div className="flex flex-col justify-between rounded-3xl border border-[#252B23]/8 bg-white p-7 shadow-[0_2px_14px_rgba(18,61,37,0.04)] lg:col-span-5 lg:p-9">
@@ -413,7 +413,7 @@ export default function HomePage() {
 
       {/* Partner Nursery CTA */}
       <section className="border-t border-[#252B23]/8 bg-[#FAF8F3] py-12">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-[84rem] px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-[#123D25] px-7 py-9 text-white sm:flex-row sm:items-center sm:px-10">
             <div className="max-w-xl">
               <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#C89B55]">
