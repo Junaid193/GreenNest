@@ -94,7 +94,7 @@ export default function Navbar() {
       ref={navRef}
       className="sticky top-0 z-40 border-b border-[#252B23]/8 bg-white/95 backdrop-blur-md"
     >
-      <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-3 sm:gap-3 sm:px-6 sm:py-3.5 lg:gap-4 lg:px-8">
+      <div className="mx-auto flex max-w-[84rem] items-center gap-2 px-4 py-3 sm:gap-3 sm:px-6 sm:py-3.5 lg:gap-4 lg:px-8">
         {/* Brand */}
         <Link to="/" className="flex shrink-0 items-center gap-2 sm:gap-2.5">
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#123D25]/10 text-[#123D25] sm:h-9 sm:w-9">
