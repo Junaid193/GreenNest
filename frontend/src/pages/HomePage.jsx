@@ -201,6 +201,10 @@ export default function HomePage() {
                 src={heroPlantsImg}
                 alt="Curated indoor plants including Monstera deliciosa, Boston fern, golden pothos, and snake plant in ceramic pots"
                 className="h-full w-full object-cover object-[58%_58%]"
+                width="1280"
+                height="720"
+                fetchPriority="high"
+                decoding="async"
               />
             </div>
           </div>
