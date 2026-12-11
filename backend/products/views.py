@@ -18,8 +18,8 @@ def get_public_approved_products_queryset():
             | Q(seller__seller_profile__approval_status='APPROVED')
         )
         .select_related('category', 'seller', 'seller__seller_profile')
-        .prefetch_related('images', 'reviews')
-        .annotate(avg_rating=Avg('reviews__rating'), reviews_total=Count('reviews'))
+        .prefetch_related('images')
+        .annotate(avg_rating=Avg('reviews__rating'), reviews_total=Count('reviews', distinct=True))
     )
 
 

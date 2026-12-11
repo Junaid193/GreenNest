@@ -1,4 +1,3 @@
-
 from django.db.models import Count, Q
 
 from rest_framework import generics
@@ -20,7 +19,11 @@ class CategoryListAPIView(generics.ListAPIView):
         ).annotate(
             product_count=Count(
                 'products',
-                filter=Q(products__is_active=True)
+                filter=Q(
+                    products__is_active=True,
+                    products__approval_status='APPROVED',
+                ),
+                distinct=True,
             )
         )
 
@@ -29,15 +32,20 @@ class CategoryListAPIView(generics.ListAPIView):
 
 class CategoryDetailAPIView(generics.RetrieveAPIView):
 
-    queryset = Category.objects.filter(
-        is_active=True
-    ).annotate(
-        product_count=Count(
-            'products',
-            filter=Q(products__is_active=True)
-        )
-    )
-
     serializer_class = CategorySerializer
     permission_classes = [AllowAny]
     lookup_field = 'slug'
+
+    def get_queryset(self):
+        return Category.objects.filter(
+            is_active=True
+        ).annotate(
+            product_count=Count(
+                'products',
+                filter=Q(
+                    products__is_active=True,
+                    products__approval_status='APPROVED',
+                ),
+                distinct=True,
+            )
+        )

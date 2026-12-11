@@ -1,23 +1,31 @@
+from django.db.models import Prefetch
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from products.models import ProductImage
 from .models import WishlistItem
 from .serializers import WishlistItemSerializer
+
+
+def _wishlist_queryset(user):
+    return WishlistItem.objects.filter(user=user).select_related(
+        'product',
+        'product__category',
+        'product__seller',
+        'product__seller__seller_profile',
+    ).prefetch_related(
+        Prefetch('product__images', queryset=ProductImage.objects.order_by('sort_order', 'id')),
+        'product__reviews',
+    )
 
 
 class WishlistAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        wishlist = WishlistItem.objects.filter(
-            user=request.user
-        ).select_related(
-            'product',
-            'product__category'
-        ).prefetch_related('product__images')
-
+        wishlist = _wishlist_queryset(request.user)
         serializer = WishlistItemSerializer(wishlist, many=True)
         return Response(serializer.data)
 
@@ -31,6 +39,7 @@ class WishlistAPIView(APIView):
             user=request.user,
             product=product
         )
+        wishlist_item = _wishlist_queryset(request.user).get(pk=wishlist_item.pk)
 
         response_serializer = WishlistItemSerializer(wishlist_item)
 

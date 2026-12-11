@@ -1,3 +1,4 @@
+from django.db.models import Avg
 from rest_framework import serializers
 from .models import Product, ProductImage
 
@@ -110,14 +111,24 @@ class ProductSerializer(serializers.ModelSerializer):
         return None
 
     def get_average_rating(self, obj):
-        annotated = getattr(obj, 'avg_rating', None)
-        if annotated is not None:
-            return round(float(annotated), 1)
-        ratings = [r.rating for r in obj.reviews.all()]
-        return round(sum(ratings) / len(ratings), 1) if ratings else 0
+        # Annotation is always present on public list/detail querysets (NULL when no reviews).
+        if hasattr(obj, 'avg_rating'):
+            annotated = obj.avg_rating
+            return round(float(annotated), 1) if annotated is not None else 0
+        # Use prefetched reviews when available (cart/wishlist/detail-like contexts)
+        # to avoid per-object aggregate queries.
+        prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('reviews')
+        if prefetched is not None:
+            ratings = [r.rating for r in prefetched]
+            return round(sum(ratings) / len(ratings), 1) if ratings else 0
+        avg = obj.reviews.aggregate(avg=Avg('rating')).get('avg')
+        return round(float(avg), 1) if avg is not None else 0
 
     def get_review_count(self, obj):
         annotated = getattr(obj, 'reviews_total', None)
         if annotated is not None:
             return annotated
+        prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('reviews')
+        if prefetched is not None:
+            return len(prefetched)
         return obj.reviews.count()

@@ -1,4 +1,3 @@
-
 from decimal import Decimal
 
 from rest_framework import serializers
@@ -78,7 +77,6 @@ class CartItemSerializer(serializers.ModelSerializer):
     def get_subtotal(self, obj):
         price = obj.product.discount_price or obj.product.price
         return price * obj.quantity
-
 
 
 class CartSerializer(serializers.ModelSerializer):

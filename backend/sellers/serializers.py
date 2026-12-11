@@ -303,7 +303,13 @@ class AdminSellerProfileSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source='user.username', read_only=True)
     email = serializers.EmailField(source='user.email', read_only=True)
     is_email_verified = serializers.BooleanField(source='user.is_email_verified', read_only=True)
-    product_count = serializers.IntegerField(source='user.products.count', read_only=True)
+    product_count = serializers.SerializerMethodField()
+
+    def get_product_count(self, obj):
+        annotated = getattr(obj, 'annotated_product_count', None)
+        if annotated is not None:
+            return annotated
+        return obj.user.products.count()
 
     class Meta:
         model = SellerProfile
