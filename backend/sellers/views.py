@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Q, Sum
+from django.db.models import Avg, Count, F, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from rest_framework import generics, status
@@ -128,6 +128,7 @@ class PublicSellerStoreAPIView(APIView):
             )
             .select_related('category', 'seller', 'seller__seller_profile')
             .prefetch_related('images')
+            .annotate(avg_rating=Avg('reviews__rating'), reviews_total=Count('reviews', distinct=True))
             .order_by('-created_at')
         )
         return Response(

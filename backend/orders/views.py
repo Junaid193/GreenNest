@@ -2,6 +2,7 @@ import json
 import logging
 
 from django.conf import settings
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -9,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from cart.models import Cart
-from .models import Order
+from .models import Order, OrderItem, SellerSubOrder
 from .serializers import (
     CheckoutCreateSerializer,
     OrderSerializer,
@@ -238,16 +239,28 @@ class RazorpayWebhookAPIView(APIView):
         return Response({'status': 'ok'}, status=status.HTTP_200_OK)
 
 
+def _customer_order_queryset(user):
+    item_qs = OrderItem.objects.select_related('product').order_by('id')
+    suborder_qs = SellerSubOrder.objects.prefetch_related(
+        Prefetch('items', queryset=item_qs)
+    ).order_by('id')
+    return (
+        Order.objects.filter(user=user)
+        .select_related('payment')
+        .prefetch_related(
+            Prefetch('suborders', queryset=suborder_qs),
+            Prefetch('items', queryset=item_qs),
+        )
+        .order_by('-created_at')
+    )
+
+
 class CustomerOrderListAPIView(generics.ListAPIView):
     serializer_class = OrderSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return (
-            Order.objects.filter(user=self.request.user)
-            .prefetch_related('suborders__items__product', 'items__product', 'payment')
-            .order_by('-created_at')
-        )
+        return _customer_order_queryset(self.request.user)
 
 
 class CustomerOrderDetailAPIView(generics.RetrieveAPIView):
@@ -256,10 +269,7 @@ class CustomerOrderDetailAPIView(generics.RetrieveAPIView):
     lookup_field = 'order_number'
 
     def get_queryset(self):
-        return (
-            Order.objects.filter(user=self.request.user)
-            .prefetch_related('suborders__items__product', 'items__product', 'payment')
-        )
+        return _customer_order_queryset(self.request.user)
 
 
 class CustomerOrderCancelAPIView(APIView):

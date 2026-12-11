@@ -86,7 +86,9 @@ class AdminSellerListAPIView(generics.ListAPIView):
     permission_classes = [IsAdminRole]
 
     def get_queryset(self):
-        qs = SellerProfile.objects.select_related('user').order_by('-created_at')
+        qs = SellerProfile.objects.select_related('user').annotate(
+            annotated_product_count=Count('user__products', distinct=True)
+        ).order_by('-created_at')
         status_filter = self.request.query_params.get('status')
         if status_filter:
             qs = qs.filter(approval_status=status_filter)

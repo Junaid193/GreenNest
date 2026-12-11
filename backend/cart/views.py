@@ -1,27 +1,49 @@
 from django.db import transaction
+from django.db.models import Prefetch
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from products.models import Product
+from products.models import Product, ProductImage
 from .models import Cart, CartItem
-from .serializers import CartSerializer, CartItemSerializer
+from .serializers import CartSerializer
+
+
+def _cart_response(cart: Cart, *, status_code=status.HTTP_200_OK) -> Response:
+    cart = (
+        Cart.objects.prefetch_related(
+            Prefetch(
+                'items',
+                queryset=CartItem.objects.select_related(
+                    'product',
+                    'product__category',
+                    'product__seller',
+                    'product__seller__seller_profile',
+                ).prefetch_related(
+                    Prefetch('product__images', queryset=ProductImage.objects.order_by('sort_order', 'id')),
+                    'product__reviews',
+                ).order_by('id'),
+            )
+        ).get(pk=cart.pk)
+    )
+    return Response(CartSerializer(cart).data, status=status_code)
 
 
 class CartDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        cart, created = Cart.objects.get_or_create(user=request.user)
-        serializer = CartSerializer(cart)
-        return Response(serializer.data)
+        cart, _ = Cart.objects.get_or_create(user=request.user)
+        return _cart_response(cart)
 
 
 class AddToCartAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from .serializers import CartItemSerializer
+
         serializer = CartItemSerializer(
             data=request.data,
             context={'request': request}
@@ -38,7 +60,7 @@ class AddToCartAPIView(APIView):
                 is_active=True
             )
 
-            cart, created = Cart.objects.get_or_create(user=request.user)
+            cart, _ = Cart.objects.get_or_create(user=request.user)
 
             item = CartItem.objects.select_for_update().filter(
                 cart=cart,
@@ -76,16 +98,15 @@ class AddToCartAPIView(APIView):
                     quantity=quantity
                 )
 
-        return Response(
-            CartSerializer(cart).data,
-            status=status.HTTP_201_CREATED
-        )
+        return _cart_response(cart, status_code=status.HTTP_201_CREATED)
 
 
 class UpdateCartItemAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def patch(self, request, pk):
+        from .serializers import CartItemSerializer
+
         with transaction.atomic():
             try:
                 item = CartItem.objects.select_for_update().get(
@@ -111,7 +132,7 @@ class UpdateCartItemAPIView(APIView):
 
             cart = item.cart
 
-        return Response(CartSerializer(cart).data)
+        return _cart_response(cart)
 
 
 class RemoveCartItemAPIView(APIView):
@@ -132,14 +153,14 @@ class RemoveCartItemAPIView(APIView):
         cart = item.cart
         item.delete()
 
-        return Response(CartSerializer(cart).data)
+        return _cart_response(cart)
 
 
 class ClearCartAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request):
-        cart, created = Cart.objects.get_or_create(user=request.user)
+        cart, _ = Cart.objects.get_or_create(user=request.user)
         cart.items.all().delete()
 
         return Response({

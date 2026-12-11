@@ -40,8 +40,12 @@ def calculate_cart_pricing(cart: Cart) -> dict:
     items = list(
         cart.items.select_related(
             'product',
+            'product__category',
             'product__seller',
             'product__seller__seller_profile',
+        ).prefetch_related(
+            'product__images',
+            'product__reviews',
         ).order_by('id')
     )
     if not items:
@@ -299,11 +303,19 @@ def create_checkout_order(
                 ),
             )
             for cart_item, product, unit_price, line_total in group['items']:
-                primary_img = product.image_url or (
-                    product.images.filter(is_primary=True).values_list('image_url', flat=True).first()
-                    or product.images.values_list('image_url', flat=True).first()
-                    or ''
-                )
+                primary_img = product.image_url
+                if not primary_img:
+                    prefetched_images = getattr(product, '_prefetched_objects_cache', {}).get('images')
+                    if prefetched_images is not None:
+                        primary = next((img for img in prefetched_images if img.is_primary), None)
+                        chosen = primary or (prefetched_images[0] if prefetched_images else None)
+                        primary_img = chosen.image_url if chosen else ''
+                    else:
+                        primary_img = (
+                            product.images.filter(is_primary=True).values_list('image_url', flat=True).first()
+                            or product.images.values_list('image_url', flat=True).first()
+                            or ''
+                        )
                 OrderItem.objects.create(
                     order=order,
                     suborder=suborder,

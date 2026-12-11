@@ -153,6 +153,14 @@ class Product(models.Model):
             return 'LOW_STOCK'
         return 'IN_STOCK'
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['is_active', 'approval_status', '-created_at'], name='product_public_list_idx'),
+            models.Index(fields=['seller', '-created_at'], name='product_seller_list_idx'),
+            models.Index(fields=['seller', 'approval_status'], name='product_seller_status_idx'),
+            models.Index(fields=['category', 'is_active', 'approval_status'], name='product_category_pub_idx'),
+        ]
+
     def __str__(self):
         return self.name
 
