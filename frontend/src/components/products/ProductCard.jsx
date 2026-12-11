@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check, Heart, ShoppingCart, Star } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -8,7 +8,7 @@ import { useToast } from '../../context/ToastContext';
 import { formatPrice, getPrimaryImage, parseApiError } from '../../utils/formatters';
 import PlantImage from '../common/PlantImage';
 
-export default function ProductCard({ product, badgeLabel = '' }) {
+function ProductCard({ product, badgeLabel = '' }) {
   const { isAuthenticated } = useAuth();
   const { addToCart } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
@@ -183,3 +183,5 @@ export default function ProductCard({ product, badgeLabel = '' }) {
     </article>
   );
 }
+
+export default memo(ProductCard);

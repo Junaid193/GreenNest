@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { cartService } from '../api/cartService';
 import { useAuth } from './AuthContext';
 
@@ -60,24 +60,23 @@ export function CartProvider({ children }) {
     setCart((prev) => ({ ...prev, items: [], total_items: 0, total_price: '0.00' }));
   }, []);
 
-  return (
-    <CartContext.Provider
-      value={{
-        cart,
-        items: cart?.items ?? [],
-        totalItems: cart?.total_items ?? 0,
-        totalPrice: cart?.total_price ?? '0.00',
-        loading,
-        fetchCart,
-        addToCart,
-        updateItemQuantity,
-        removeItem,
-        clearCart,
-      }}
-    >
-      {children}
-    </CartContext.Provider>
+  const value = useMemo(
+    () => ({
+      cart,
+      items: cart?.items ?? [],
+      totalItems: cart?.total_items ?? 0,
+      totalPrice: cart?.total_price ?? '0.00',
+      loading,
+      fetchCart,
+      addToCart,
+      updateItemQuantity,
+      removeItem,
+      clearCart,
+    }),
+    [cart, loading, fetchCart, addToCart, updateItemQuantity, removeItem, clearCart]
   );
+
+  return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }
 
 export function useCart() {

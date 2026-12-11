@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Briefcase, Home, MapPin } from 'lucide-react';
 import { validateMobileNumber } from '../../utils/formatters';
-import SmartAddressMap from './SmartAddressMap';
+import LoadingSpinner from '../common/LoadingSpinner';
+
+const SmartAddressMap = lazy(() => import('./SmartAddressMap'));
 
 const ADDRESS_TYPES = [
   { value: 'HOME', label: 'Home', icon: Home },
@@ -130,12 +132,20 @@ export default function AddressForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      <SmartAddressMap
-        latitude={form.latitude}
-        longitude={form.longitude}
-        onLocationSelect={handleLocationSelect}
-        onReverseGeocode={handleReverseGeocode}
-      />
+      <Suspense
+        fallback={
+          <div className="rounded-2xl border border-forest/10 bg-cream/40 p-6">
+            <LoadingSpinner label="Loading map..." />
+          </div>
+        }
+      >
+        <SmartAddressMap
+          latitude={form.latitude}
+          longitude={form.longitude}
+          onLocationSelect={handleLocationSelect}
+          onReverseGeocode={handleReverseGeocode}
+        />
+      </Suspense>
 
       {(validationError || error) && (
         <div

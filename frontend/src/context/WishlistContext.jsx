@@ -68,22 +68,21 @@ export function WishlistProvider({ children }) {
     [wishlistedProductIds, addToWishlist, removeFromWishlist]
   );
 
-  return (
-    <WishlistContext.Provider
-      value={{
-        items,
-        count: items.length,
-        loading,
-        isWishlisted,
-        fetchWishlist,
-        addToWishlist,
-        removeFromWishlist,
-        toggleWishlist,
-      }}
-    >
-      {children}
-    </WishlistContext.Provider>
+  const value = useMemo(
+    () => ({
+      items,
+      count: items.length,
+      loading,
+      isWishlisted,
+      fetchWishlist,
+      addToWishlist,
+      removeFromWishlist,
+      toggleWishlist,
+    }),
+    [items, loading, isWishlisted, fetchWishlist, addToWishlist, removeFromWishlist, toggleWishlist]
   );
+
+  return <WishlistContext.Provider value={value}>{children}</WishlistContext.Provider>;
 }
 
 export function useWishlist() {
