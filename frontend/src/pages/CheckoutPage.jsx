@@ -7,7 +7,8 @@ import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import EmptyState from '../components/common/EmptyState';
-import { formatPrice, parseApiError, validateMobileNumber } from '../utils/formatters';
+import PhoneNumberInput from '../components/common/PhoneNumberInput';
+import { extractIndianMobileDigits, formatPrice, parseApiError, validateIndianMobileNumber, validateMobileNumber } from '../utils/formatters';
 
 function loadRazorpayScript() {
   return new Promise((resolve) => {
@@ -35,7 +36,7 @@ export default function CheckoutPage() {
 
   const [addresses, setAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState(null);
-  const [contactPhone, setContactPhone] = useState(() => user?.phone_number || '');
+  const [contactPhone, setContactPhone] = useState(() => extractIndianMobileDigits(user?.phone_number || ''));
   const [preview, setPreview] = useState(null);
   const [paymentMethod, setPaymentMethod] = useState('COD');
   const [razorpayEnabled, setRazorpayEnabled] = useState(true);
@@ -53,7 +54,7 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     if (user?.phone_number && !contactPhone) {
-      setContactPhone(user.phone_number);
+      setContactPhone(extractIndianMobileDigits(user.phone_number));
     }
   }, [user?.phone_number, contactPhone]);
 
@@ -167,7 +168,7 @@ export default function CheckoutPage() {
     }
 
     const activeContactPhone = hasValidProfilePhone ? user.phone_number : contactPhone;
-    const contactCheck = validateMobileNumber(activeContactPhone);
+    const contactCheck = hasValidProfilePhone ? validateMobileNumber(activeContactPhone) : validateIndianMobileNumber(activeContactPhone);
     if (!contactCheck.valid) {
       setError(`Mobile number is required for checkout. ${contactCheck.error}`);
       return;
@@ -277,16 +278,18 @@ export default function CheckoutPage() {
               <p className="mt-1 text-xs text-muted">
                 Your profile does not have a valid mobile number yet. Enter it below to save it and proceed with your order.
               </p>
-              <input
-                id="checkout-contact-phone"
-                type="tel"
-                required
-                maxLength={20}
-                value={contactPhone}
-                onChange={(e) => setContactPhone(e.target.value)}
-                placeholder="+91 9876543210"
-                className="mt-3 w-full rounded-xl border border-forest/20 bg-white px-4 py-2.5 text-sm text-ink focus:border-forest focus:outline-none"
-              />
+              <div className="mt-3">
+                <PhoneNumberInput
+                  id="checkout-contact-phone"
+                  label="Mobile number"
+                  required
+                  value={contactPhone}
+                  onChange={(digits) => setContactPhone(digits)}
+                  placeholder="9876543210"
+                  labelClassName="block text-xs font-semibold uppercase tracking-[0.14em] text-[#77736A]"
+                  className=""
+                />
+              </div>
             </section>
           )}
 
@@ -328,7 +331,8 @@ export default function CheckoutPage() {
                         setSelectedAddressId(addr.id);
                         setPendingRazorpayData(null);
                       }}
-                      className={`rounded-xl border p-4 text-left text-sm transition ${
+                      aria-pressed={active}
+                      className={`rounded-xl border p-4 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/20 ${
                         active
                           ? 'border-forest bg-cream/60 ring-1 ring-forest/30'
                           : 'border-forest/15 bg-white hover:border-forest/40'
@@ -367,7 +371,8 @@ export default function CheckoutPage() {
               <button
                 type="button"
                 onClick={() => setPaymentMethod('COD')}
-                className={`flex items-start gap-3 rounded-xl border p-4 text-left transition ${
+                aria-pressed={paymentMethod === 'COD'}
+                className={`flex items-start gap-3 rounded-xl border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/20 ${
                   paymentMethod === 'COD'
                     ? 'border-forest bg-cream/60 ring-1 ring-forest/30'
                     : 'border-forest/15 bg-white hover:border-forest/40'
@@ -383,7 +388,8 @@ export default function CheckoutPage() {
               <button
                 type="button"
                 onClick={() => setPaymentMethod('RAZORPAY')}
-                className={`flex items-start gap-3 rounded-xl border p-4 text-left transition ${
+                aria-pressed={paymentMethod === 'RAZORPAY'}
+                className={`flex items-start gap-3 rounded-xl border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-forest/20 ${
                   paymentMethod === 'RAZORPAY'
                     ? 'border-forest bg-cream/60 ring-1 ring-forest/30'
                     : 'border-forest/15 bg-white hover:border-forest/40'

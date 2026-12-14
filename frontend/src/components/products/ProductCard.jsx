@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+﻿import { memo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check, Heart, ShoppingCart, Star } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -117,19 +117,19 @@ function ProductCard({ product, badgeLabel = '' }) {
           onClick={handleWishlist}
           disabled={togglingWish}
           aria-label={wishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
-          className={`absolute top-3 right-3 flex h-8 w-8 items-center justify-center rounded-full shadow-xs transition ${
+          className={`absolute top-3 right-3 inline-flex h-9 w-9 items-center justify-center rounded-full border shadow-[0_2px_8px_rgba(18,61,37,0.08)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#123D25]/25 ${
             wishlisted
-              ? 'bg-[#C89B55] text-white'
-              : 'bg-white/95 text-[#252B23] hover:bg-white hover:text-[#123D25]'
+              ? 'border-[#C89B55] bg-[#C89B55] text-white'
+              : 'border-white/80 bg-white/95 text-[#252B23] hover:bg-white hover:text-[#123D25]'
           }`}
         >
-          <Heart className={`h-4 w-4 ${wishlisted ? 'fill-current' : ''}`} />
+          <Heart className={`h-[18px] w-[18px] ${wishlisted ? 'fill-current' : ''}`} aria-hidden="true" />
         </button>
       </Link>
 
       <div className="flex flex-1 flex-col p-3.5 sm:p-4">
         <Link to={`/products/${product.slug}`} className="block">
-          <h3 className="line-clamp-1 font-sans text-[15px] font-semibold leading-snug text-[#252B23] capitalize transition group-hover:text-[#123D25]">
+          <h3 className="line-clamp-1 font-sans text-[15px] font-semibold leading-snug text-[#252B23] capitalize transition-colors group-hover:text-[#123D25]">
             {product.name}
           </h3>
           <p className="mt-0.5 min-h-4 truncate text-xs italic text-[#77736A]">
@@ -139,7 +139,7 @@ function ProductCard({ product, badgeLabel = '' }) {
 
         {errorMsg && <p className="mt-1.5 text-[11px] text-red-600">{errorMsg}</p>}
 
-        <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+        <div className="mt-auto flex items-center justify-between gap-3 pt-4">
           <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-[15px] font-bold text-[#252B23]">
               {formatPrice(effectivePrice)}
@@ -151,7 +151,7 @@ function ProductCard({ product, badgeLabel = '' }) {
             )}
             {product.review_count > 0 && (
               <span className="inline-flex items-center gap-1 text-xs text-[#77736A]">
-                <Star className="h-3.5 w-3.5 fill-[#C89B55] text-[#C89B55]" />
+                <Star className="h-3.5 w-3.5 fill-[#C89B55] text-[#C89B55]" aria-hidden="true" />
                 <span className="font-medium text-[#252B23]">{product.average_rating}</span>
                 <span>({product.review_count})</span>
               </span>
@@ -164,7 +164,7 @@ function ProductCard({ product, badgeLabel = '' }) {
             disabled={outOfStock || adding}
             aria-label={outOfStock ? `${product.name} unavailable` : `Add ${product.name} to cart`}
             title={outOfStock ? 'Out of stock' : 'Add to cart'}
-            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition ${
+            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#123D25]/25 ${
               outOfStock
                 ? 'cursor-not-allowed bg-[#EAE3D3] text-[#77736A]'
                 : addedFeedback
@@ -173,9 +173,9 @@ function ProductCard({ product, badgeLabel = '' }) {
             }`}
           >
             {addedFeedback ? (
-              <Check className="h-4 w-4" />
+              <Check className="h-[18px] w-[18px]" aria-hidden="true" />
             ) : (
-              <ShoppingCart className="h-4 w-4" />
+              <ShoppingCart className="h-[18px] w-[18px]" aria-hidden="true" />
             )}
           </button>
         </div>

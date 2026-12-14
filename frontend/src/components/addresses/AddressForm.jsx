@@ -1,6 +1,7 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+﻿import { Suspense, lazy, useEffect, useState } from 'react';
 import { Briefcase, Home, MapPin } from 'lucide-react';
-import { validateMobileNumber } from '../../utils/formatters';
+import PhoneNumberInput from '../common/PhoneNumberInput';
+import { extractIndianMobileDigits, validateIndianMobileNumber } from '../../utils/formatters';
 import LoadingSpinner from '../common/LoadingSpinner';
 
 const SmartAddressMap = lazy(() => import('./SmartAddressMap'));
@@ -15,7 +16,7 @@ function buildInitialForm(initialAddress, defaultName = '', defaultPhone = '') {
   if (initialAddress) {
     return {
       full_name: initialAddress.full_name || '',
-      phone_number: initialAddress.phone_number || '',
+      phone_number: extractIndianMobileDigits(initialAddress.phone_number || ''),
       house_number: initialAddress.house_number || '',
       road_name: initialAddress.road_name || '',
       landmark: initialAddress.landmark || '',
@@ -32,7 +33,7 @@ function buildInitialForm(initialAddress, defaultName = '', defaultPhone = '') {
 
   return {
     full_name: defaultName,
-    phone_number: defaultPhone,
+    phone_number: extractIndianMobileDigits(defaultPhone),
     house_number: '',
     road_name: '',
     landmark: '',
@@ -95,7 +96,7 @@ export default function AddressForm({
     e.preventDefault();
     setValidationError('');
 
-    const phoneCheck = validateMobileNumber(form.phone_number);
+    const phoneCheck = validateIndianMobileNumber(form.phone_number);
     if (!phoneCheck.valid) {
       setValidationError(phoneCheck.error);
       return;
@@ -127,14 +128,14 @@ export default function AddressForm({
   };
 
   const inputClass =
-    'mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/35 px-3.5 py-2.5 text-sm text-ink focus:border-forest focus:bg-white focus:outline-none';
-  const labelClass = 'block text-xs font-semibold uppercase tracking-wider text-muted';
+    'mt-2 block w-full rounded-lg border border-[#252B23]/15 bg-white px-3.5 py-2.5 text-sm text-[#252B23] placeholder:text-[#77736A]/65 transition-colors focus:border-[#123D25] focus:outline-none focus:ring-2 focus:ring-[#123D25]/10 disabled:cursor-not-allowed disabled:bg-[#F5F0E5]/60';
+  const labelClass = 'block text-xs font-semibold uppercase tracking-[0.14em] text-[#77736A]';
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-7">
       <Suspense
         fallback={
-          <div className="rounded-2xl border border-forest/10 bg-cream/40 p-6">
+          <div className="rounded-xl border border-[#252B23]/10 bg-[#F5F0E5]/40 p-6">
             <LoadingSpinner label="Loading map..." />
           </div>
         }
@@ -150,161 +151,179 @@ export default function AddressForm({
       {(validationError || error) && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          className="rounded-xl border border-red-200/80 bg-red-50/70 px-4 py-3 text-sm text-red-700"
         >
           {validationError || error}
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="space-y-6">
         <div>
-          <label htmlFor="addr-full-name" className={labelClass}>
-            Full Name *
-          </label>
-          <input
-            id="addr-full-name"
-            type="text"
-            required
-            maxLength={150}
-            value={form.full_name}
-            onChange={handleFieldChange('full_name')}
-            placeholder="Recipient full name"
-            className={inputClass}
-          />
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#77736A]">
+            Contact details
+          </p>
+          <div className="mt-4 grid gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="addr-full-name" className={labelClass}>
+                Full name <span className="text-[#C89B55]">*</span>
+              </label>
+              <input
+                id="addr-full-name"
+                type="text"
+                required
+                maxLength={150}
+                value={form.full_name}
+                onChange={handleFieldChange('full_name')}
+                placeholder="Recipient full name"
+                autoComplete="name"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <PhoneNumberInput
+                label="Mobile number"
+                id="addr-phone"
+                required
+                value={form.phone_number}
+                onChange={(digits) => setForm((prev) => ({ ...prev, phone_number: digits }))}
+                placeholder="9876543210"
+                labelClassName={labelClass}
+                className="mt-2"
+              />
+            </div>
+          </div>
         </div>
 
-        <div>
-          <label htmlFor="addr-phone" className={labelClass}>
-            Mobile Number *
-          </label>
-          <input
-            id="addr-phone"
-            type="tel"
-            required
-            maxLength={20}
-            value={form.phone_number}
-            onChange={handleFieldChange('phone_number')}
-            placeholder="+91 9876543210"
-            className={inputClass}
-          />
-        </div>
+        <div className="border-t border-[#252B23]/8 pt-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#77736A]">
+            Address
+          </p>
+          <div className="mt-4 grid gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="addr-house" className={labelClass}>
+                Flat / house / building <span className="text-[#C89B55]">*</span>
+              </label>
+              <input
+                id="addr-house"
+                type="text"
+                required
+                maxLength={200}
+                value={form.house_number}
+                onChange={handleFieldChange('house_number')}
+                placeholder="e.g. Apt 402, Fern Residency"
+                autoComplete="address-line1"
+                className={inputClass}
+              />
+            </div>
 
-        <div>
-          <label htmlFor="addr-house" className={labelClass}>
-            Flat / House / Building Name *
-          </label>
-          <input
-            id="addr-house"
-            type="text"
-            required
-            maxLength={200}
-            value={form.house_number}
-            onChange={handleFieldChange('house_number')}
-            placeholder="e.g. Apt 402, Fern Residency"
-            className={inputClass}
-          />
-        </div>
+            <div>
+              <label htmlFor="addr-road" className={labelClass}>
+                Road / street / area <span className="text-[#C89B55]">*</span>
+              </label>
+              <input
+                id="addr-road"
+                type="text"
+                required
+                maxLength={200}
+                value={form.road_name}
+                onChange={handleFieldChange('road_name')}
+                placeholder="e.g. MG Road, Indiranagar"
+                autoComplete="address-line2"
+                className={inputClass}
+              />
+            </div>
 
-        <div>
-          <label htmlFor="addr-road" className={labelClass}>
-            Road / Street / Area *
-          </label>
-          <input
-            id="addr-road"
-            type="text"
-            required
-            maxLength={200}
-            value={form.road_name}
-            onChange={handleFieldChange('road_name')}
-            placeholder="e.g. MG Road, Indiranagar"
-            className={inputClass}
-          />
-        </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="addr-landmark" className={labelClass}>
+                Landmark <span className="font-normal normal-case tracking-normal text-[#77736A]/80">(optional)</span>
+              </label>
+              <input
+                id="addr-landmark"
+                type="text"
+                maxLength={200}
+                value={form.landmark}
+                onChange={handleFieldChange('landmark')}
+                placeholder="Near metro station, park, or a recognizable point"
+                className={inputClass}
+              />
+            </div>
 
-        <div className="sm:col-span-2">
-          <label htmlFor="addr-landmark" className={labelClass}>
-            Landmark (Optional)
-          </label>
-          <input
-            id="addr-landmark"
-            type="text"
-            maxLength={200}
-            value={form.landmark}
-            onChange={handleFieldChange('landmark')}
-            placeholder="Near metro station, park, or opposite..."
-            className={inputClass}
-          />
-        </div>
+            <div>
+              <label htmlFor="addr-city" className={labelClass}>
+                City <span className="text-[#C89B55]">*</span>
+              </label>
+              <input
+                id="addr-city"
+                type="text"
+                required
+                maxLength={100}
+                value={form.city}
+                onChange={handleFieldChange('city')}
+                placeholder="City"
+                autoComplete="address-level2"
+                className={inputClass}
+              />
+            </div>
 
-        <div>
-          <label htmlFor="addr-city" className={labelClass}>
-            City *
-          </label>
-          <input
-            id="addr-city"
-            type="text"
-            required
-            maxLength={100}
-            value={form.city}
-            onChange={handleFieldChange('city')}
-            placeholder="City"
-            className={inputClass}
-          />
-        </div>
+            <div>
+              <label htmlFor="addr-state" className={labelClass}>
+                State <span className="text-[#C89B55]">*</span>
+              </label>
+              <input
+                id="addr-state"
+                type="text"
+                required
+                maxLength={100}
+                value={form.state}
+                onChange={handleFieldChange('state')}
+                placeholder="State"
+                autoComplete="address-level1"
+                className={inputClass}
+              />
+            </div>
 
-        <div>
-          <label htmlFor="addr-state" className={labelClass}>
-            State *
-          </label>
-          <input
-            id="addr-state"
-            type="text"
-            required
-            maxLength={100}
-            value={form.state}
-            onChange={handleFieldChange('state')}
-            placeholder="State"
-            className={inputClass}
-          />
-        </div>
+            <div>
+              <label htmlFor="addr-pincode" className={labelClass}>
+                PIN code <span className="text-[#C89B55]">*</span>
+              </label>
+              <input
+                id="addr-pincode"
+                type="text"
+                required
+                maxLength={10}
+                value={form.pincode}
+                onChange={handleFieldChange('pincode')}
+                placeholder="e.g. 560001"
+                autoComplete="postal-code"
+                inputMode="numeric"
+                className={inputClass}
+              />
+            </div>
 
-        <div>
-          <label htmlFor="addr-pincode" className={labelClass}>
-            PIN Code *
-          </label>
-          <input
-            id="addr-pincode"
-            type="text"
-            required
-            maxLength={10}
-            value={form.pincode}
-            onChange={handleFieldChange('pincode')}
-            placeholder="e.g. 560001"
-            className={inputClass}
-          />
-        </div>
-
-        <div>
-          <label htmlFor="addr-country" className={labelClass}>
-            Country *
-          </label>
-          <input
-            id="addr-country"
-            type="text"
-            required
-            maxLength={100}
-            value={form.country}
-            onChange={handleFieldChange('country')}
-            className={inputClass}
-          />
+            <div>
+              <label htmlFor="addr-country" className={labelClass}>
+                Country <span className="text-[#C89B55]">*</span>
+              </label>
+              <input
+                id="addr-country"
+                type="text"
+                required
+                maxLength={100}
+                value={form.country}
+                onChange={handleFieldChange('country')}
+                autoComplete="country-name"
+                className={inputClass}
+              />
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Address Type & Default */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-forest/10 pt-5">
+      <div className="flex flex-col gap-5 border-t border-[#252B23]/8 pt-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <span className={labelClass}>Address Type</span>
-          <div className="mt-2 inline-flex gap-2">
+          <span className={labelClass}>Address type</span>
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Address type">
             {ADDRESS_TYPES.map(({ value, label, icon: Icon }) => {
               const active = form.address_type === value;
               return (
@@ -312,13 +331,14 @@ export default function AddressForm({
                   key={value}
                   type="button"
                   onClick={() => setForm((prev) => ({ ...prev, address_type: value }))}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  aria-pressed={active}
+                  className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#123D25]/20 ${
                     active
-                      ? 'bg-forest text-cream shadow-xs'
-                      : 'border border-forest/20 bg-white text-ink hover:border-forest/40'
+                      ? 'bg-[#123D25] text-white'
+                      : 'border border-[#252B23]/15 bg-white text-[#252B23] hover:border-[#123D25]/35 hover:text-[#123D25]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-4 w-4" aria-hidden="true" />
                   {label}
                 </button>
               );
@@ -326,23 +346,23 @@ export default function AddressForm({
           </div>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm font-medium text-ink">
+        <label className="inline-flex cursor-pointer items-center gap-3 text-sm text-[#252B23]">
           <input
             type="checkbox"
             checked={form.is_default}
             onChange={handleFieldChange('is_default')}
-            className="h-4 w-4 rounded border-forest/30 accent-forest"
+            className="h-4 w-4 rounded border-[#252B23]/25 text-[#123D25] accent-[#123D25] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#123D25]/20"
           />
-          Set as default delivery address
+          <span>Set as default delivery address</span>
         </label>
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+      <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[#252B23]/8 pt-6">
         {onCancel && (
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-full border border-forest/20 bg-white px-5 py-2.5 text-sm font-medium text-ink hover:bg-cream-dark"
+            className="inline-flex items-center justify-center rounded-full border border-[#252B23]/15 bg-white px-5 py-2.5 text-sm font-medium text-[#252B23] transition-colors hover:bg-[#F5F0E5]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#123D25]/15"
           >
             Cancel
           </button>
@@ -350,13 +370,13 @@ export default function AddressForm({
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-full bg-forest px-7 py-2.5 text-sm font-semibold text-cream shadow-xs transition hover:bg-forest-dark disabled:opacity-60"
+          className="inline-flex items-center justify-center rounded-full bg-[#123D25] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1B472A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#123D25]/20 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {submitting
-            ? 'Saving Address...'
+            ? 'Saving...'
             : initialAddress
-              ? 'Update Address'
-              : 'Save Address'}
+              ? 'Update address'
+              : 'Save address'}
         </button>
       </div>
     </form>

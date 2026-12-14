@@ -27,7 +27,8 @@ import { sellerService } from '../api/sellerService';
 import SellerProductForm from '../components/seller/SellerProductForm';
 import LoadingSpinner from '../components/common/LoadingSpinner';
 import PlantImage from '../components/common/PlantImage';
-import { formatPrice, getPrimaryImage, parseApiError } from '../utils/formatters';
+import PhoneNumberInput from '../components/common/PhoneNumberInput';
+import { extractIndianMobileDigits, formatPrice, getPrimaryImage, parseApiError, validateIndianMobileNumber } from '../utils/formatters';
 
 function StatusBadge({ status }) {
   const styles = {
@@ -147,7 +148,7 @@ export default function SellerDashboardPage() {
       const p = dashData.profile;
       setProfileForm({
         seller_name: p.seller_name || '',
-        phone_number: p.phone_number || '',
+        phone_number: extractIndianMobileDigits(p.phone_number || ''),
         business_name: p.business_name || '',
         business_description: p.business_description || '',
         business_address: p.business_address || '',
@@ -155,7 +156,7 @@ export default function SellerDashboardPage() {
         state: p.state || '',
         pincode: p.pincode || '',
         business_email: p.business_email || '',
-        business_phone: p.business_phone || '',
+        business_phone: extractIndianMobileDigits(p.business_phone || ''),
       });
     } catch (err) {
       setError(parseApiError(err, 'Could not load Seller Dashboard.'));
@@ -257,11 +258,26 @@ export default function SellerDashboardPage() {
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    const phoneCheck = validateIndianMobileNumber(profileForm.phone_number);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error);
+      return;
+    }
     setSavingProfile(true);
     setError('');
     setBanner('');
     try {
-      await sellerService.updateProfile(profileForm);
+      const bizRaw = (profileForm.business_phone || '').trim();
+      const bizPhoneCheck = bizRaw ? validateIndianMobileNumber(profileForm.business_phone) : { valid: true, normalized: '' };
+      if (!bizPhoneCheck.valid) {
+        setError(bizPhoneCheck.error);
+        return;
+      }
+      await sellerService.updateProfile({
+        ...profileForm,
+        phone_number: phoneCheck.normalized,
+        business_phone: bizPhoneCheck.normalized,
+      });
       await loadAll();
       setBanner('Store details updated.');
     } catch (err) {
@@ -304,7 +320,7 @@ export default function SellerDashboardPage() {
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
               <StatusBadge status={profile?.approval_status} />
               <span>Owner: {profile?.seller_name}</span>
-              {profile?.city && <span>• {profile.city}, {profile.state}</span>}
+              {profile?.city && <span>â€¢ {profile.city}, {profile.state}</span>}
             </div>
           </div>
         </div>
@@ -470,7 +486,7 @@ export default function SellerDashboardPage() {
                 </h2>
                 <p className="mt-1 text-sm text-muted">
                   <strong>{stats?.total_stock_units ?? 0}</strong> total units across{' '}
-                  <strong>{stats?.total_products ?? 0}</strong> listings •{' '}
+                  <strong>{stats?.total_products ?? 0}</strong> listings â€¢{' '}
                   <strong>{stats?.low_stock_products ?? 0}</strong> low-stock alerts.
                 </p>
 
@@ -524,8 +540,16 @@ export default function SellerDashboardPage() {
                     <input type="text" required value={profileForm.seller_name} onChange={(e) => setProfileForm({ ...profileForm, seller_name: e.target.value })} className="mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/35 px-3.5 py-2.5 text-sm focus:border-forest focus:bg-white focus:outline-none" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted">Phone Number</label>
-                    <input type="tel" required value={profileForm.phone_number} onChange={(e) => setProfileForm({ ...profileForm, phone_number: e.target.value })} className="mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/35 px-3.5 py-2.5 text-sm focus:border-forest focus:bg-white focus:outline-none" />
+                    <PhoneNumberInput
+                      label="Phone Number"
+                      id="seller-profile-phone"
+                      required
+                      value={profileForm.phone_number}
+                      onChange={(digits) => setProfileForm({ ...profileForm, phone_number: digits })}
+                      placeholder="9876543210"
+                      labelClassName="block text-xs font-semibold uppercase tracking-wider text-muted"
+                      className="mt-1.5"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider text-muted">Business / Store Name</label>
@@ -536,8 +560,15 @@ export default function SellerDashboardPage() {
                     <input type="email" value={profileForm.business_email} onChange={(e) => setProfileForm({ ...profileForm, business_email: e.target.value })} className="mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/35 px-3.5 py-2.5 text-sm focus:border-forest focus:bg-white focus:outline-none" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted">Business Contact Phone</label>
-                    <input type="tel" value={profileForm.business_phone} onChange={(e) => setProfileForm({ ...profileForm, business_phone: e.target.value })} className="mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/35 px-3.5 py-2.5 text-sm focus:border-forest focus:bg-white focus:outline-none" />
+                    <PhoneNumberInput
+                      label="Business Contact Phone"
+                      id="seller-business-phone"
+                      value={profileForm.business_phone}
+                      onChange={(digits) => setProfileForm({ ...profileForm, business_phone: digits })}
+                      placeholder="9876543210"
+                      labelClassName="block text-xs font-semibold uppercase tracking-wider text-muted"
+                      className="mt-1.5"
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider text-muted">City</label>
@@ -639,7 +670,7 @@ export default function SellerDashboardPage() {
                         )}
                       </div>
                       <p className="mt-0.5 text-xs text-muted">
-                        {prod.category_name} • SKU: {prod.sku} • Stock: {prod.stock_quantity} ({prod.stock_status})
+                        {prod.category_name} â€¢ SKU: {prod.sku} â€¢ Stock: {prod.stock_quantity} ({prod.stock_status})
                       </p>
                       <p className="mt-1 text-sm font-semibold text-forest">
                         {formatPrice(prod.final_price || prod.price)}
@@ -819,7 +850,7 @@ export default function SellerDashboardPage() {
                       <div>
                         <p className="font-mono text-sm font-bold text-forest">{sub.suborder_number}</p>
                         <p className="text-xs text-muted">
-                          Deliver to: {sub.shipping_full_name} ({sub.shipping_city}, {sub.shipping_state} - {sub.shipping_pincode}) • {sub.payment_method} ({sub.payment_status})
+                          Deliver to: {sub.shipping_full_name} ({sub.shipping_city}, {sub.shipping_state} - {sub.shipping_pincode}) â€¢ {sub.payment_method} ({sub.payment_status})
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -831,7 +862,7 @@ export default function SellerDashboardPage() {
                     <div className="mt-3 space-y-2 text-sm">
                       {sub.items?.map((item) => (
                         <div key={item.id} className="flex justify-between">
-                          <span>{item.product_name} × {item.quantity}</span>
+                          <span>{item.product_name} Ã— {item.quantity}</span>
                           <span className="font-medium">{formatPrice(item.line_total)}</span>
                         </div>
                       ))}
@@ -914,7 +945,7 @@ export default function SellerDashboardPage() {
                     <div key={tp.product_id} className="flex items-center justify-between py-3 text-sm">
                       <span className="font-medium text-ink capitalize">{tp.product_name}</span>
                       <span className="text-muted">
-                        {tp.units_sold} sold • <strong className="text-forest">{formatPrice(tp.revenue)}</strong>
+                        {tp.units_sold} sold â€¢ <strong className="text-forest">{formatPrice(tp.revenue)}</strong>
                       </span>
                     </div>
                   ))}
@@ -937,7 +968,7 @@ export default function SellerDashboardPage() {
                   <div key={rev.id} className="rounded-2xl border border-forest/10 bg-white p-5">
                     <div className="flex justify-between text-sm">
                       <strong className="text-ink">{rev.product_name}</strong>
-                      <span className="font-semibold text-forest">{rev.rating}/5 ★</span>
+                      <span className="font-semibold text-forest">{rev.rating}/5 â˜…</span>
                     </div>
                     <p className="mt-1 text-xs text-muted">By {rev.username}</p>
                     <p className="mt-2 text-sm text-ink/90">{rev.comment}</p>
@@ -951,3 +982,4 @@ export default function SellerDashboardPage() {
     </div>
   );
 }
+

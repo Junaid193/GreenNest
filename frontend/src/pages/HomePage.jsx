@@ -17,6 +17,7 @@ import { catalogService } from '../api/catalogService';
 import ProductCard from '../components/products/ProductCard';
 import CategoryCard from '../components/products/CategoryCard';
 import SkeletonLoader from '../components/common/SkeletonLoader';
+import HorizontalSlider from '../components/common/HorizontalSlider';
 import EmptyState from '../components/common/EmptyState';
 import Button from '../components/common/Button';
 
@@ -117,18 +118,18 @@ export default function HomePage() {
   return (
     <div className="bg-[#FAF8F3]">
       {/* Hero Section */}
-      <section className="relative w-full overflow-hidden border-b border-[#252B23]/8 bg-[#F5F0E5]">
+      <section className="relative w-full overflow-hidden border-b border-[#252B23]/8 bg-[#F5F0E5] xl:min-h-[495px]">
         {/* Subtle decorative botanical glow on far left */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-12 -left-16 h-64 w-64 rounded-full bg-[#78966A]/10 blur-3xl"
         />
 
-        <div className="flex items-stretch">
+        <div className="flex min-h-[inherit] items-stretch">
           {/* Left: copy + trust, always beside the image */}
           <div className="relative z-10 flex w-[48%] shrink-0 flex-col justify-center md:w-[45%]">
             {/* Copy: eyebrow, heading, description, actions */}
-            <div className="w-full px-4 pt-8 pb-6 md:pr-4 md:pb-0 md:pl-6 lg:pt-10 lg:pb-0 lg:pr-6 lg:pl-8 xl:pl-[max(2rem,calc((100vw-80rem)/2-1.5rem))]">
+            <div className="w-full px-4 pt-8 pb-6 md:pr-4 md:pb-0 md:pl-6 lg:pt-10 lg:pb-0 lg:pr-6 lg:pl-8 xl:pl-[max(2rem,calc((100vw-94rem)/2+2rem))]">
               <div className="inline-flex items-center gap-1.5 md:gap-3">
                 <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#77736A] md:text-[11px] md:tracking-[0.22em]">
                   Bring Nature Home
@@ -164,7 +165,7 @@ export default function HomePage() {
             </div>
 
             {/* Trust Indicators grouped under the copy */}
-            <div className="w-full px-4 pb-6 md:pr-4 md:pl-6 md:pb-0 lg:pr-6 lg:pl-8 lg:pb-10 xl:pl-[max(2rem,calc((100vw-80rem)/2-1.5rem))]">
+            <div className="w-full px-4 pb-6 md:pr-4 md:pl-6 md:pb-0 lg:pr-6 lg:pl-8 lg:pb-10 xl:pl-[max(2rem,calc((100vw-94rem)/2+2rem))]">
               <div className="grid max-w-lg grid-cols-1 gap-2 border-t border-[#252B23]/8 pt-4 sm:grid-cols-3 sm:gap-3 md:mt-6 md:gap-2.5 md:pt-5 lg:mt-8 lg:gap-5 lg:pt-6">
                 <div className="flex items-center gap-2">
                   <Sprout className="h-4 w-4 shrink-0 text-[#123D25] md:h-3.5 md:w-3.5 lg:h-5 lg:w-5" strokeWidth={1.7} />
@@ -212,7 +213,7 @@ export default function HomePage() {
       </section>
 
       {/* Shop by Category */}
-      <section className="mx-auto max-w-[84rem] px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
+      <section className="mx-auto max-w-[94rem] px-4 py-10 sm:px-6 lg:px-8 lg:py-12">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <h2 className="font-display text-2xl font-semibold tracking-tight text-[#252B23] sm:text-3xl">
             Shop by Category
@@ -239,16 +240,20 @@ export default function HomePage() {
             No plant categories available yet.
           </div>
         ) : (
-          <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          <HorizontalSlider
+            className="mt-6"
+            itemClassName="w-[16rem] sm:w-[17rem] lg:w-[18rem]"
+            label="categories"
+          >
             {categories.map((cat) => (
               <CategoryCard key={cat.id} category={cat} variant="card" />
             ))}
-          </div>
+          </HorizontalSlider>
         )}
       </section>
 
       {/* Featured Plants (Best Sellers / New Arrivals / Offers) */}
-      <section className="mx-auto max-w-[84rem] px-4 pb-16 sm:px-6 lg:px-8">
+      <section className="mx-auto max-w-[94rem] px-4 pb-16 sm:px-6 lg:px-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="font-display text-2xl font-semibold tracking-tight text-[#252B23] sm:text-3xl">
             Featured Plants
@@ -301,7 +306,10 @@ export default function HomePage() {
               actionTo="/products"
             />
           ) : (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+            <HorizontalSlider
+              itemClassName="w-[15rem] sm:w-[16rem] lg:w-[17rem]"
+              label="featured plants"
+            >
               {displayedTabProducts.map((product) => (
                 <ProductCard
                   key={product.id}
@@ -315,7 +323,7 @@ export default function HomePage() {
                   }
                 />
               ))}
-            </div>
+            </HorizontalSlider>
           )}
         </div>
 
@@ -332,7 +340,7 @@ export default function HomePage() {
       {/* New Arrivals & Special Offers Highlight (when catalog has items) */}
       {!loading && !error && (newArrivals.length > 0 || offerProducts.length > 0) && (
         <section className="border-t border-[#252B23]/8 bg-[#F5F0E5] py-14">
-          <div className="mx-auto max-w-[84rem] px-4 sm:px-6 lg:px-8">
+          <div className="mx-auto max-w-[94rem] px-4 sm:px-6 lg:px-8">
             <div className="grid gap-6 lg:grid-cols-12">
               {/* Botanical Care Promise */}
               <div className="flex flex-col justify-between rounded-3xl border border-[#252B23]/8 bg-white p-7 shadow-[0_2px_14px_rgba(18,61,37,0.04)] lg:col-span-5 lg:p-9">
@@ -413,7 +421,7 @@ export default function HomePage() {
 
       {/* Partner Nursery CTA */}
       <section className="border-t border-[#252B23]/8 bg-[#FAF8F3] py-12">
-        <div className="mx-auto max-w-[84rem] px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-[94rem] px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-[#123D25] px-7 py-9 text-white sm:flex-row sm:items-center sm:px-10">
             <div className="max-w-xl">
               <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#C89B55]">

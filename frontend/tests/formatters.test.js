@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  extractIndianMobileDigits,
   formatPrice,
   getPrimaryImage,
   normalizeMobileNumber,
   parseApiError,
+  validateIndianMobileNumber,
   validateMobileNumber,
 } from '../src/utils/formatters.js';
 
@@ -27,6 +29,24 @@ test('validateMobileNumber rejects missing, short, and repeated-digit numbers', 
   assert.equal(validateMobileNumber('12345').valid, false);
   assert.equal(validateMobileNumber('9999999999').valid, false);
 });
+
+test('extractIndianMobileDigits normalizes Indian input and prevents duplicate prefixes', () => {
+  assert.equal(extractIndianMobileDigits('+91 9876543210'), '9876543210');
+  assert.equal(extractIndianMobileDigits('919876543210'), '9876543210');
+  assert.equal(extractIndianMobileDigits('+91+919876543210'), '9876543210');
+  assert.equal(extractIndianMobileDigits('09876543210'), '9876543210');
+  assert.equal(extractIndianMobileDigits('98765-43210'), '9876543210');
+  assert.equal(extractIndianMobileDigits('12345678901234'), '5678901234');
+});
+
+test('validateIndianMobileNumber enforces exactly 10 digits with the fixed +91 flow', () => {
+  assert.deepEqual(validateIndianMobileNumber('9876543210'), { valid: true, normalized: '+919876543210', digits: '9876543210', error: '' });
+  assert.deepEqual(validateIndianMobileNumber('+91 9876543210'), { valid: true, normalized: '+919876543210', digits: '9876543210', error: '' });
+  assert.equal(validateIndianMobileNumber('').error, 'Mobile number is required.');
+  assert.equal(validateIndianMobileNumber('12345').error, 'Please enter a valid 10 digit mobile number');
+  assert.equal(validateIndianMobileNumber('1234567890').error, 'Please enter a valid 10 digit mobile number');
+});
+
 
 test('formatPrice renders whole-rupee INR values safely', () => {
   assert.match(formatPrice(1299), /1,299/);
