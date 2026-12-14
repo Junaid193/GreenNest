@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+﻿import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, Loader2, MapPin, Navigation } from 'lucide-react';
@@ -79,7 +79,7 @@ export default function SmartAddressMap({
     try {
       const address = await reverseGeocode(lat, lng, controller.signal);
       onReverseGeocodeRef.current?.(address);
-      setGeocodeStatus('Address details filled from map pin — please verify flat/building info.');
+      setGeocodeStatus('Address details filled from map pin â€” please verify flat/building info.');
     } catch (err) {
       if (err.name !== 'AbortError') {
         setGeocodeStatus('Pin saved, but street lookup was unavailable. You can fill the fields manually.');
@@ -235,12 +235,12 @@ export default function SmartAddressMap({
         >
           {locating ? (
             <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               Detecting GPS...
             </>
           ) : (
             <>
-              <Navigation className="h-3.5 w-3.5" />
+              <Navigation className="h-4 w-4" aria-hidden="true" />
               Use My Location
             </>
           )}
@@ -261,26 +261,24 @@ export default function SmartAddressMap({
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-forest/10 bg-white/95 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-1.5 text-ink">
-            <MapPin className="h-3.5 w-3.5 text-terracotta" />
+            <MapPin className="h-4 w-4 text-[#C89B55]" aria-hidden="true" />
             {hasCoordinates ? (
               <span className="font-mono text-[11px]">
                 {Number(latitude).toFixed(6)}, {Number(longitude).toFixed(6)}
               </span>
             ) : (
-              <span className="text-muted">No pin confirmed yet — click map or drag marker</span>
+              <span className="text-muted">No pin confirmed yet â€” click map or drag marker</span>
             )}
           </div>
 
           <div className="flex items-center gap-1.5 text-muted">
             {geocoding ? (
               <span className="inline-flex items-center gap-1 text-forest">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Looking up address...
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               </span>
             ) : (
               <span className="inline-flex items-center gap-1">
-                <Crosshair className="h-3 w-3" />
-                OpenStreetMap
+                <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             )}
           </div>
@@ -293,3 +291,4 @@ export default function SmartAddressMap({
     </div>
   );
 }
+

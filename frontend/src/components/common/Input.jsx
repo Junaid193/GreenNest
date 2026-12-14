@@ -1,7 +1,7 @@
 import { forwardRef } from 'react';
 
 const baseFieldClass =
-  'w-full rounded-xl border bg-white px-4 py-2.5 text-sm text-[#252B23] placeholder:text-[#77736A]/70 transition focus:outline-none focus:ring-2';
+  'w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#252B23] placeholder:text-[#77736A]/70 transition focus:outline-none focus:ring-2';
 
 function getStateBorder(error) {
   return error
@@ -30,13 +30,18 @@ export const Input = forwardRef(function Input(
         <input
           ref={ref}
           id={id}
+          aria-invalid={Boolean(error)}
           className={`${baseFieldClass} ${getStateBorder(error)} ${
             Icon ? 'pl-10' : ''
           } disabled:cursor-not-allowed disabled:bg-[#F5F0E5]/70 disabled:text-[#77736A] ${className}`}
           {...props}
         />
       </div>
-      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
       {!error && helperText && <p className="mt-1 text-xs text-[#77736A]">{helperText}</p>}
     </div>
   );
@@ -60,10 +65,15 @@ export const Textarea = forwardRef(function Textarea(
         ref={ref}
         id={id}
         rows={rows}
+        aria-invalid={Boolean(error)}
         className={`${baseFieldClass} ${getStateBorder(error)} ${className}`}
         {...props}
       />
-      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
       {!error && helperText && <p className="mt-1 text-xs text-[#77736A]">{helperText}</p>}
     </div>
   );
@@ -86,12 +96,17 @@ export const Select = forwardRef(function Select(
       <select
         ref={ref}
         id={id}
+        aria-invalid={Boolean(error)}
         className={`${baseFieldClass} ${getStateBorder(error)} ${className}`}
         {...props}
       >
         {children}
       </select>
-      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+      {error && (
+        <p role="alert" className="mt-1 text-xs text-red-600">
+          {error}
+        </p>
+      )}
       {!error && helperText && <p className="mt-1 text-xs text-[#77736A]">{helperText}</p>}
     </div>
   );

@@ -42,6 +42,12 @@
   a[href] {
     cursor: pointer;
   }
+
+  /* Keep Lucide icons visually consistent across storefront and dashboards. */
+  svg.lucide {
+    flex-shrink: 0;
+    stroke-width: 1.75;
+  }
 }
 
 /* Reusable subtle botanical container & card helpers */

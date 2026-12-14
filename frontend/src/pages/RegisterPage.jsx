@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Leaf, Mail, RefreshCw, ShieldCheck } from 'lucide-react';
 import { authService } from '../api/authService';
 import { useAuth } from '../context/AuthContext';
-import { parseApiError, validateMobileNumber } from '../utils/formatters';
+import PhoneNumberInput from '../components/common/PhoneNumberInput';
+import {
+  extractIndianMobileDigits,
+  parseApiError,
+  validateIndianMobileNumber,
+} from '../utils/formatters';
 
 function formatCountdown(seconds) {
   const mins = Math.floor(seconds / 60);
@@ -52,7 +57,7 @@ export default function RegisterPage() {
       return;
     }
 
-    const phoneCheck = validateMobileNumber(form.phone_number);
+    const phoneCheck = validateIndianMobileNumber(form.phone_number);
     if (!phoneCheck.valid) {
       setError(phoneCheck.error);
       return;
@@ -284,22 +289,18 @@ export default function RegisterPage() {
             />
           </div>
 
-          <div>
-            <label htmlFor="reg-phone" className="block text-xs font-semibold uppercase tracking-wider text-muted">
-              Mobile Number *
-            </label>
-            <input
-              id="reg-phone"
-              type="tel"
-              required
-              maxLength={20}
-              autoComplete="tel"
-              placeholder="+91 9876543210"
-              value={form.phone_number}
-              onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
-              className="mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/40 px-4 py-2.5 text-sm focus:border-forest focus:bg-white focus:outline-none"
-            />
-          </div>
+          <PhoneNumberInput
+            label="Mobile Number"
+            id="reg-phone"
+            required
+            value={form.phone_number}
+            onChange={(digits) => setForm({ ...form, phone_number: digits })}
+            placeholder="9876543210"
+            labelClassName="block text-xs font-semibold uppercase tracking-wider text-muted"
+            className="mt-1.5"
+            inputClassName="py-2.5"
+            helperText="Enter your 10-digit mobile number."
+          />
 
           <div>
             <label htmlFor="reg-password" className="block text-xs font-semibold uppercase tracking-wider text-muted">

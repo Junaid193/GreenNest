@@ -4,7 +4,8 @@ import { CheckCircle2, Mail, RefreshCw, ShieldCheck, Store } from 'lucide-react'
 import { authService } from '../api/authService';
 import { sellerService } from '../api/sellerService';
 import { useAuth } from '../context/AuthContext';
-import { parseApiError, validateMobileNumber } from '../utils/formatters';
+import PhoneNumberInput from '../components/common/PhoneNumberInput';
+import { extractIndianMobileDigits, parseApiError, validateIndianMobileNumber } from '../utils/formatters';
 
 function formatCountdown(seconds) {
   const mins = Math.floor(seconds / 60);
@@ -66,15 +67,15 @@ export default function SellerRegisterPage() {
       return;
     }
 
-    const phoneCheck = validateMobileNumber(form.phone_number);
+    const phoneCheck = validateIndianMobileNumber(form.phone_number);
     if (!phoneCheck.valid) {
       setError(phoneCheck.error);
       return;
     }
 
     let normalizedBusinessPhone = '';
-    if (form.business_phone.trim()) {
-      const bizPhoneCheck = validateMobileNumber(form.business_phone);
+    if ((form.business_phone || '').trim()) {
+      const bizPhoneCheck = validateIndianMobileNumber(form.business_phone);
       if (!bizPhoneCheck.valid) {
         setError(`Store support phone: ${bizPhoneCheck.error}`);
         return;
@@ -329,18 +330,16 @@ export default function SellerRegisterPage() {
             </div>
 
             <div>
-              <label htmlFor="seller-phone" className={labelClass}>
-                Phone Number *
-              </label>
-              <input
+              <PhoneNumberInput
+                label="Phone Number"
                 id="seller-phone"
-                type="tel"
+                name="phone_number"
                 required
-                maxLength={20}
                 value={form.phone_number}
-                onChange={handleFieldChange('phone_number')}
-                placeholder="+91 9876543210"
-                className={inputClass}
+                onChange={(digits) => setForm((prev) => ({ ...prev, phone_number: digits }))}
+                placeholder="9876543210"
+                labelClassName={labelClass}
+                className="mt-1.5"
               />
             </div>
 
@@ -449,19 +448,19 @@ export default function SellerRegisterPage() {
               />
             </div>
 
-            <div>
-              <label htmlFor="seller-biz-phone" className={labelClass}>
-                Store Support Phone (optional)
-              </label>
-              <input
-                id="seller-biz-phone"
-                type="tel"
-                value={form.business_phone}
-                onChange={handleFieldChange('business_phone')}
-                placeholder="Defaults to owner phone"
-                className={inputClass}
-              />
-            </div>
+                          <div>
+                <PhoneNumberInput
+                  label="Store Support Phone (optional)"
+                  id="seller-biz-phone"
+                  name="business_phone"
+                  required={false}
+                  value={form.business_phone}
+                  onChange={(digits) => setForm((prev) => ({ ...prev, business_phone: digits }))}
+                  placeholder="9876543210"
+                  labelClassName={labelClass}
+                  className="mt-1.5"
+                />
+              </div>
 
             <div className="sm:col-span-2">
               <label htmlFor="seller-biz-email" className={labelClass}>

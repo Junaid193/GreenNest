@@ -82,8 +82,44 @@ export function validateMobileNumber(value = '') {
     return {
       valid: false,
       normalized,
-      error: 'Please enter a valid 10 to 15 digit mobile number (e.g., 9876543210 or +919876543210).',
+      error: 'Please enter a valid 10 digit mobile number',
     };
   }
   return { valid: true, normalized, error: '' };
+}
+
+
+export function extractIndianMobileDigits(value = '') {
+  let digits = String(value ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  // Remove repeated leading country-code 91 when number is longer than 10 digits.
+  // Handles +91XXXXXXXXXX, 91XXXXXXXXXX, and accidental +91+91 / pasted prefixes.
+  while (digits.length > 10 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  }
+  // Handle trunk prefix 0XXXXXXXXXX.
+  if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  // Fallback: keep the last 10 digits for longer inputs.
+  if (digits.length > 10) {
+    digits = digits.slice(-10);
+  }
+  return digits.slice(0, 10);
+}
+
+export function validateIndianMobileNumber(value = '') {
+  const digits = extractIndianMobileDigits(value);
+  if (!digits) {
+    return { valid: false, normalized: '', digits, error: 'Mobile number is required.' };
+  }
+  if (digits.length !== 10 || !/^[6-9]\d{9}$/.test(digits)) {
+    return {
+      valid: false,
+      normalized: '',
+      digits,
+      error: 'Please enter a valid 10 digit mobile number',
+    };
+  }
+  return { valid: true, normalized: '+91' + digits, digits, error: '' };
 }
