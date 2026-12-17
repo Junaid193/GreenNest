@@ -9,21 +9,8 @@ import LoadingSpinner from '../components/common/LoadingSpinner';
 import EmptyState from '../components/common/EmptyState';
 import PhoneNumberInput from '../components/common/PhoneNumberInput';
 import { extractIndianMobileDigits, formatPrice, parseApiError, validateIndianMobileNumber, validateMobileNumber } from '../utils/formatters';
+import { loadRazorpayScript } from '../utils/razorpay';
 
-function loadRazorpayScript() {
-  return new Promise((resolve) => {
-    if (window.Razorpay) {
-      resolve(true);
-      return;
-    }
-    const script = document.createElement('script');
-    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-    script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
 
 function generateAttemptKey() {
   return `gn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -89,9 +76,9 @@ export default function CheckoutPage() {
   }, []);
 
   const openRazorpayModal = async (orderPayload) => {
-    const rzpReady = await loadRazorpayScript();
+    const rzpResult = await loadRazorpayScript();
     const rzpOrder = orderPayload?.razorpay;
-    if (!rzpReady || !rzpOrder?.razorpay_order_id) {
+    if (!rzpResult?.ok || !window.Razorpay || !rzpOrder?.razorpay_order_id) {
       setError('Unable to load Razorpay Checkout script. Please check your connection or use Cash on Delivery.');
       setSubmitting(false);
       return;

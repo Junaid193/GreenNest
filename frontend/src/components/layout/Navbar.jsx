@@ -19,6 +19,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useWishlist } from '../../context/WishlistContext';
 import SearchBar from '../common/SearchBar';
+import { getUserRoleFlags } from '../../utils/userRoles';
 
 export default function Navbar() {
   const { isAuthenticated, user, logout } = useAuth();
@@ -85,9 +86,10 @@ export default function Navbar() {
         : 'text-[#252B23]/80 hover:text-[#123D25]'
     }`;
 
-  const isSeller = isAuthenticated && user?.role === 'SELLER';
-  const isAdmin = isAuthenticated && (user?.role === 'ADMIN' || user?.is_admin);
-  const canApplySeller = !isAuthenticated || (user?.role === 'CUSTOMER' && !user?.is_admin);
+  const roleFlags = getUserRoleFlags(user);
+  const isSeller = isAuthenticated && roleFlags.isSeller;
+  const isAdmin = isAuthenticated && roleFlags.isAdmin;
+  const canApplySeller = !isAuthenticated || (user?.role === 'CUSTOMER' && !roleFlags.isAdmin);
 
   const iconButtonClass =
     'relative inline-flex h-10 w-10 items-center justify-center rounded-full text-[#252B23] transition-colors hover:bg-[#F5F0E5] hover:text-[#123D25] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#123D25]/20';

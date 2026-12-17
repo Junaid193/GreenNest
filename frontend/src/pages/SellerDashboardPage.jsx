@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   BarChart3,
+  Bell,
   Boxes,
   CheckCircle2,
   Clock,
@@ -14,6 +15,7 @@ import {
   MessageSquare,
   Package,
   Plus,
+  RefreshCcw,
   Send,
   Settings,
   ShoppingBag,
@@ -29,6 +31,20 @@ import LoadingSpinner from '../components/common/LoadingSpinner';
 import PlantImage from '../components/common/PlantImage';
 import PhoneNumberInput from '../components/common/PhoneNumberInput';
 import { extractIndianMobileDigits, formatPrice, getPrimaryImage, parseApiError, validateIndianMobileNumber } from '../utils/formatters';
+import {
+  countUnreadNotices,
+  formatNoticeDate,
+  normalizeSellerNotices,
+  noticeTypeClasses,
+  noticeTypeLabel,
+} from '../utils/sellerNotifications';
+import {
+  formatSellerReviewDate as formatReviewDate,
+  getNoticeDisplayState,
+  getNoticeSummary,
+  getSellerApprovalCopy,
+  getVisibleSellerTabIds,
+} from '../utils/sellerDashboard';
 
 function StatusBadge({ status }) {
   const styles = {
@@ -52,6 +68,7 @@ function StatusBadge({ status }) {
 
 const SIDEBAR_SECTIONS = [
   { id: 'overview', label: 'Overview', icon: Sprout },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'store', label: 'My Store', icon: Store },
   { id: 'add-product', label: 'Add Product', icon: Plus },
   { id: 'products', label: 'My Products', icon: Package },
@@ -64,34 +81,6 @@ const SIDEBAR_SECTIONS = [
   { id: 'settings', label: 'Profile & Settings', icon: Settings },
 ];
 
-const NON_APPROVED_TAB_IDS = ['overview', 'store', 'settings'];
-
-const APPROVAL_STATUS_COPY = {
-  PENDING: {
-    title: 'Application under review',
-    body: 'Our admin team is reviewing your nursery application. You can finish your store profile while you wait. Product publishing unlocks once you are approved.',
-  },
-  REJECTED: {
-    title: 'Application needs attention',
-    body: 'Your application was not approved. Update your store details, then contact support to request another review. Product publishing stays locked until approval.',
-  },
-  SUSPENDED: {
-    title: 'Store suspended',
-    body: 'Your seller account has been suspended. Contact GreenNest support to resolve the issue before selling again.',
-  },
-};
-
-function formatReviewDate(value) {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
 export default function SellerDashboardPage() {
   const [activeTab, setActiveTab] = useState('overview');
   const [dashboard, setDashboard] = useState(null);
@@ -100,6 +89,10 @@ export default function SellerDashboardPage() {
   const [orders, setOrders] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [reviews, setReviews] = useState({ product_reviews: [], store_reviews: [] });
+  const [notices, setNotices] = useState([]);
+  const [noticesLoading, setNoticesLoading] = useState(false);
+  const [noticesError, setNoticesError] = useState('');
+  const [noticeActionId, setNoticeActionId] = useState(null);
   const [trackingDraft, setTrackingDraft] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -169,18 +162,44 @@ export default function SellerDashboardPage() {
     loadAll();
   }, [loadAll]);
 
+  const loadNotices = useCallback(async () => {
+    setNoticesLoading(true);
+    setNoticesError('');
+    try {
+      const res = await sellerService.getNotices();
+      setNotices(normalizeSellerNotices(res.items));
+    } catch (err) {
+      setNoticesError(parseApiError(err, 'Could not load notifications.'));
+    } finally {
+      setNoticesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNotices();
+  }, [loadNotices]);
+
   const profile = dashboard?.profile;
   const stats = dashboard?.stats;
   const isApproved = profile?.approval_status === 'APPROVED';
-  const visibleSections = isApproved
-    ? SIDEBAR_SECTIONS
-    : SIDEBAR_SECTIONS.filter((section) => NON_APPROVED_TAB_IDS.includes(section.id));
+  const unreadNoticeCount = countUnreadNotices(notices);
+  const visibleSectionIds = getVisibleSellerTabIds(profile);
+  const visibleSections = SIDEBAR_SECTIONS.filter((section) =>
+    visibleSectionIds.includes(section.id)
+  );
+  const approvalCopy = getSellerApprovalCopy(profile);
+  const noticeSummary = getNoticeSummary(notices);
+  const noticeState = getNoticeDisplayState({
+    notices,
+    loading: noticesLoading,
+    error: noticesError,
+  });
 
   useEffect(() => {
-    if (!isApproved && !NON_APPROVED_TAB_IDS.includes(activeTab)) {
+    if (!isApproved && !visibleSectionIds.includes(activeTab)) {
       setActiveTab('overview');
     }
-  }, [isApproved, activeTab]);
+  }, [isApproved, visibleSectionIds, activeTab]);
 
   const handleQuickStock = async (product, nextQty) => {
     if (nextQty < 0) return;
@@ -284,6 +303,22 @@ export default function SellerDashboardPage() {
       setError(parseApiError(err, 'Could not update store details.'));
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleMarkNoticeRead = async (notice) => {
+    setError('');
+    setBanner('');
+    setNoticesError('');
+    setNoticeActionId(notice.id);
+    try {
+      await sellerService.markNoticeRead(notice.id);
+      await loadNotices();
+      setBanner(`Marked "${notice.title}" as read.`);
+    } catch (err) {
+      setNoticesError(parseApiError(err, 'Could not mark this notice as read.'));
+    } finally {
+      setNoticeActionId(null);
     }
   };
 
@@ -410,6 +445,11 @@ export default function SellerDashboardPage() {
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{label}</span>
+                {id === 'notifications' && unreadNoticeCount > 0 && (
+                  <span className="ml-auto inline-flex min-w-6 items-center justify-center rounded-full bg-terracotta px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    {unreadNoticeCount}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -450,13 +490,12 @@ export default function SellerDashboardPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Clock className="h-5 w-5 text-amber-700" />
                     <h2 className="font-display text-xl font-semibold text-amber-950">
-                      {APPROVAL_STATUS_COPY[profile?.approval_status]?.title || 'Application status'}
+                      {approvalCopy.title}
                     </h2>
                     <StatusBadge status={profile?.approval_status} />
                   </div>
                   <p className="mt-2 text-sm leading-relaxed">
-                    {APPROVAL_STATUS_COPY[profile?.approval_status]?.body ||
-                      'Your seller application is being reviewed by the GreenNest team.'}
+                    {approvalCopy.body}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-amber-900">
                     {formatReviewDate(profile?.created_at) && (
@@ -976,6 +1015,104 @@ export default function SellerDashboardPage() {
                 ))
               )}
             </div>
+          )}
+
+          {/* 11. Notifications */}
+          {activeTab === 'notifications' && (
+            <section className="space-y-4" aria-labelledby="seller-notices-heading">
+              <div className="flex flex-col gap-3 rounded-2xl border border-forest/10 bg-white p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="gn-eyebrow">Administrator updates</p>
+                  <h2 id="seller-notices-heading" className="mt-1 font-display text-xl font-semibold text-ink">
+                    Notifications
+                  </h2>
+                  <p className="mt-1 text-xs text-muted">
+                    {noticeSummary}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadNotices}
+                  disabled={noticesLoading}
+                  className="inline-flex items-center gap-2 self-start rounded-full border border-forest/20 px-4 py-2 text-xs font-semibold text-forest transition hover:bg-cream disabled:opacity-60 sm:self-auto"
+                >
+                  <RefreshCcw className="h-3.5 w-3.5" />
+                  Refresh
+                </button>
+              </div>
+
+              {noticeState === 'error' && (
+                <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{noticesError}</span>
+                  <button type="button" onClick={loadNotices} className="ml-auto text-xs font-semibold underline">
+                    Try again
+                  </button>
+                </div>
+              )}
+
+              {noticeState === 'loading' ? (
+                <div className="rounded-2xl border border-forest/10 bg-white p-6">
+                  <LoadingSpinner label="Loading notifications..." />
+                </div>
+              ) : noticeState === 'empty' ? (
+                <div className="rounded-2xl border border-forest/10 bg-white p-8 text-center">
+                  <Bell className="mx-auto h-10 w-10 text-forest/70" />
+                  <h3 className="mt-3 font-display text-lg font-semibold text-ink">No notices yet</h3>
+                  <p className="mt-1 text-sm text-muted">
+                    Administrator messages and action requests will appear here.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {notices.map((notice) => (
+                    <article
+                      key={notice.id}
+                      className={`rounded-2xl border bg-white p-5 transition ${
+                        notice.is_read ? 'border-forest/10' : 'border-terracotta/30 bg-terracotta/5'
+                      }`}
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-base font-semibold capitalize text-ink">
+                              {notice.title}
+                            </h3>
+                            <span className={noticeTypeClasses(notice.notice_type)}>
+                              {noticeTypeLabel(notice.notice_type)}
+                            </span>
+                            {!notice.is_read && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-terracotta/15 px-2.5 py-0.5 text-xs font-semibold text-terracotta-dark">
+                                <span className="h-1.5 w-1.5 rounded-full bg-terracotta" />
+                                Unread
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-ink/85">
+                            {notice.message}
+                          </p>
+                          <p className="mt-2 text-xs text-muted">
+                            {formatNoticeDate(notice.created_at) || 'Recent'}
+                            {notice.created_by_username ? ` - From ${notice.created_by_username}` : ''}
+                          </p>
+                        </div>
+                        {!notice.is_read && (
+                          <button
+                            type="button"
+                            disabled={noticeActionId === notice.id}
+                            onClick={() => handleMarkNoticeRead(notice)}
+                            className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full bg-forest px-4 py-2 text-xs font-semibold text-cream transition hover:bg-forest-dark disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {noticeActionId === notice.id ? 'Updating...' : 'Mark as read'}
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
           )}
         </div>
       </div>

@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -11,6 +12,7 @@ from products.models import Product
 
 class CategoryApiTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.cat = Category.objects.create(name='Indoor', slug='indoor', is_active=True)
         seller = User.objects.create_user(
             username='seller_cat', email='seller_cat@test.com', password='Pass12345!',
@@ -26,6 +28,9 @@ class CategoryApiTests(APITestCase):
             price=Decimal('10.00'), sku='C2', stock_quantity=1, is_active=True,
             approval_status=Product.ApprovalStatus.PENDING,
         )
+
+    def tearDown(self):
+        cache.clear()
 
     def test_category_detail_product_count_matches_public_products_only(self):
         res = self.client.get(reverse('category-detail', kwargs={'slug': 'indoor'}))

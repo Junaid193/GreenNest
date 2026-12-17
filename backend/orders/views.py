@@ -26,6 +26,7 @@ from .services import (
     mark_razorpay_payment_failed,
     verify_razorpay_webhook_signature,
 )
+from .throttles import PaymentSensitiveThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ class CheckoutPreviewAPIView(APIView):
 
 class CheckoutCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PaymentSensitiveThrottle]
 
     def post(self, request):
         serializer = CheckoutCreateSerializer(data=request.data)
@@ -110,6 +112,7 @@ class CheckoutCreateAPIView(APIView):
 
 class RazorpayCreateOrderAPIView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PaymentSensitiveThrottle]
 
     def post(self, request):
         serializer = CheckoutCreateSerializer(
@@ -144,6 +147,7 @@ class RazorpayCreateOrderAPIView(APIView):
 
 class RazorpayVerifyAPIView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PaymentSensitiveThrottle]
 
     def post(self, request):
         serializer = RazorpayVerifySerializer(data=request.data)
@@ -170,6 +174,7 @@ class RazorpayVerifyAPIView(APIView):
 
 class RazorpayFailureAPIView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [PaymentSensitiveThrottle]
 
     def post(self, request):
         serializer = RazorpayFailureSerializer(data=request.data)

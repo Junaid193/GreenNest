@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -12,6 +13,7 @@ from wishlist.models import WishlistItem
 
 class WishlistPerformanceTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.user = User.objects.create_user(
             username='buyer_w', email='buyer_w@test.com', password='Pass12345!',
             role=User.Role.CUSTOMER, is_active=True, is_email_verified=True,
@@ -29,6 +31,9 @@ class WishlistPerformanceTests(APITestCase):
             )
             ProductImage.objects.create(product=p, image_url=f'https://example.com/w{i}.jpg', is_primary=True)
             WishlistItem.objects.create(user=self.user, product=p)
+
+    def tearDown(self):
+        cache.clear()
 
     def test_wishlist_query_count_is_bounded(self):
         self.client.force_authenticate(self.user)

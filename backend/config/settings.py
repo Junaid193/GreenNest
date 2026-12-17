@@ -11,6 +11,8 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 import dj_database_url
 
 
@@ -54,18 +56,176 @@ def _split_csv_env(name: str, default: list[str]) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+_TRUE_ENV_VALUES = {"true", "1", "yes", "on"}
+_FALSE_ENV_VALUES = {"false", "0", "no", "off"}
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    """Parse a boolean environment variable without echoing its value."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in _TRUE_ENV_VALUES:
+        return True
+    if normalized in _FALSE_ENV_VALUES:
+        return False
+    raise ImproperlyConfigured(
+        f"{name} must be a boolean value (true/false, 1/0, yes/no, on/off)."
+    )
+
+
+def _env_int(name: str, default: int, *, minimum: int = 0) -> int:
+    """Parse an integer environment variable without echoing its value."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ImproperlyConfigured(f"{name} must be an integer.") from None
+    if value < minimum:
+        raise ImproperlyConfigured(f"{name} must be at least {minimum}.")
+    return value
+
+
+def _env_seconds(name: str, default: float) -> float:
+    """Parse a positive timeout without echoing its value."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise ImproperlyConfigured(f"{name} must be a positive number.") from None
+    if value <= 0:
+        raise ImproperlyConfigured(f"{name} must be a positive number.")
+    return value
+
+
+def _validate_redis_url(url: str) -> None:
+    """Validate a Redis URL without ever including it in error output."""
+    if not url.startswith(("redis://", "rediss://")):
+        raise ImproperlyConfigured(
+            "REDIS_URL must use the redis:// or rediss:// scheme."
+        )
+    authority = url.split("://", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1]
+    if not authority or ":" not in authority:
+        raise ImproperlyConfigured(
+            "REDIS_URL must include a host and port (for example a redis:// URL)."
+        )
+    host, _, port = authority.rpartition(":")
+    if not host or not port.isdigit() or not (0 < int(port) <= 65535):
+        raise ImproperlyConfigured("REDIS_URL must include a valid host and port.")
+
+
+_KNOWN_INSECURE_SECRET_VALUES = {
+    "secret",
+    "secretkey",
+    "mysecretkey",
+    "changeme",
+    "change-me",
+    "change_me",
+    "password",
+    "development",
+    "django-insecure",
+    "django-insecure-local-development-only-key",
+}
+
+
+def _validate_secret_key(value: str) -> None:
+    """Reject predictable keys using only the variable name in errors."""
+    normalized = value.strip()
+    lowered = normalized.lower()
+    insecure = (
+        len(normalized) < 50
+        or lowered.startswith("django-insecure-")
+        or lowered in _KNOWN_INSECURE_SECRET_VALUES
+        or len(set(normalized)) < 5
+    )
+    if insecure:
+        raise ImproperlyConfigured(
+            "SECRET_KEY is not safe for deployment. Set a unique random value "
+            "of at least 50 characters without a known placeholder prefix."
+        )
+
+
 # ============================================================
 # SECURITY SETTINGS
 # ============================================================
 
-SECRET_KEY = os.environ.get(
-    "SECRET_KEY",
-    "django-insecure-local-development-only-key"
+# DEBUG is explicit: no silent True default, and invalid values fail startup.
+DEBUG = _env_bool("DEBUG", False)
+
+_ENVIRONMENT_NAME = os.environ.get(
+    "DJANGO_ENV", os.environ.get("ENVIRONMENT", "")
+).strip().lower()
+_PRODUCTION_MODE = (
+    _ENVIRONMENT_NAME in {"production", "prod", "live"}
+    or bool(os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip())
 )
 
-DEBUG = os.environ.get("DEBUG", "True").lower() in (
-    "true", "1", "yes"
-)
+# Normal settings always require an environment-provided key. There is no
+# command-line, test-runner, or framework heuristic that can substitute one.
+# Automated tests use the dedicated config.test_settings module instead.
+SECRET_KEY = (os.environ.get("SECRET_KEY") or "").strip()
+if not SECRET_KEY:
+    raise ImproperlyConfigured(
+        "SECRET_KEY environment variable is required. Set a unique random "
+        "value of at least 50 characters."
+    )
+_validate_secret_key(SECRET_KEY)
+
+if _PRODUCTION_MODE and DEBUG:
+    raise ImproperlyConfigured(
+        "DEBUG must be False in production. Remove DEBUG=True from the "
+        "production environment and keep DEBUG explicitly set to False."
+    )
+
+
+# ============================================================
+# SHARED CACHE (RATE LIMIT COUNTERS)
+# ============================================================
+
+# Security-sensitive DRF throttles use Django's default cache. Production must
+# use Redis so counters are shared by every worker and instance. A local-only
+# in-memory fallback is permitted outside production for developer convenience;
+# config.test_settings overrides it with an isolated in-memory cache for tests.
+_REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+
+if _REDIS_URL:
+    _validate_redis_url(_REDIS_URL)
+    CACHES = {
+        "default": {
+            "BACKEND": "django_redis.cache.RedisCache",
+            "LOCATION": _REDIS_URL,
+            "OPTIONS": {
+                "CLIENT_CLASS": "django_redis.client.DefaultClient",
+                "CONNECTION_POOL_KWARGS": {
+                    "max_connections": _env_int("REDIS_MAX_CONNECTIONS", 50, minimum=1),
+                    "socket_connect_timeout": _env_seconds("REDIS_CONNECT_TIMEOUT", 2.0),
+                    "socket_timeout": _env_seconds("REDIS_SOCKET_TIMEOUT", 2.0),
+                    "retry_on_timeout": True,
+                },
+            },
+            "KEY_PREFIX": "greennest",
+            "TIMEOUT": 300,
+        }
+    }
+else:
+    if _PRODUCTION_MODE:
+        # Fail closed: never silently fall back to per-process counters for
+        # security-sensitive throttling in production.
+        raise ImproperlyConfigured(
+            "REDIS_URL environment variable is required in production. "
+            "In-memory counters are not shared across workers or instances."
+        )
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "greennest-local-development",
+        }
+    }
 
 ALLOWED_HOSTS = _split_csv_env(
     "ALLOWED_HOSTS",
@@ -77,15 +237,54 @@ RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
 if RENDER_HOST and RENDER_HOST not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(RENDER_HOST)
 
+if _PRODUCTION_MODE:
+    # Production must use explicit hostnames; wildcard hosts are unsafe.
+    if not ALLOWED_HOSTS:
+        raise ImproperlyConfigured("ALLOWED_HOSTS must be configured in production.")
+    if any(host.strip() == "*" for host in ALLOWED_HOSTS):
+        raise ImproperlyConfigured("Wildcard ALLOWED_HOSTS ('*') is not allowed in production.")
+    if RENDER_HOST and RENDER_HOST not in ALLOWED_HOSTS:
+        # Defensive: auto-append above should have handled this.
+        raise ImproperlyConfigured("ALLOWED_HOSTS must include the Render hostname in production.")
+
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
-SECURE_SSL_REDIRECT = (
-    os.environ.get("SECURE_SSL_REDIRECT", "False").lower()
-    in ("true", "1", "yes")
-)
+# HTTPS redirect: explicit env control. Production requires HTTPS redirect.
+# Render terminates TLS and forwards X-Forwarded-Proto (trusted via SECURE_PROXY_SSL_HEADER).
+# Forced off in DEBUG to preserve local HTTP development behavior.
+_raw_secure_ssl_redirect = os.environ.get("SECURE_SSL_REDIRECT", "False").lower() in ("true", "1", "yes")
+SECURE_SSL_REDIRECT = _raw_secure_ssl_redirect and not DEBUG
+if _PRODUCTION_MODE and not SECURE_SSL_REDIRECT:
+    raise ImproperlyConfigured("SECURE_SSL_REDIRECT must be True in production.")
 
-CSRF_COOKIE_SECURE = not DEBUG
-SESSION_COOKIE_SECURE = not DEBUG
+# HTTP Strict Transport Security (HSTS).
+# Enabled only in production (DEBUG=False) with a conservative rollout duration.
+# includeSubDomains and preload stay OFF by default until every relevant
+# subdomain is verified HTTPS-only (preload is effectively permanent once
+# submitted to browser preload lists).
+_SECURE_HSTS_SECONDS_DEFAULT = 300 if not DEBUG else 0
+SECURE_HSTS_SECONDS = int(
+    os.environ.get("SECURE_HSTS_SECONDS", str(_SECURE_HSTS_SECONDS_DEFAULT))
+)
+if DEBUG:
+    # Never emit HSTS over local HTTP development.
+    SECURE_HSTS_SECONDS = 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = (
+    os.environ.get("SECURE_HSTS_INCLUDE_SUBDOMAINS", "False").lower()
+    in ("true", "1", "yes")
+) and not DEBUG
+SECURE_HSTS_PRELOAD = (
+    os.environ.get("SECURE_HSTS_PRELOAD", "False").lower()
+    in ("true", "1", "yes")
+) and not DEBUG
+
+# CSRF/session secure flags are configured alongside the refresh-cookie settings below.
+
+# Explicit header control keeps local behaviour unchanged while defaulting to
+# a hardened production value (DENY). Can be overridden by env only when a
+# verified requirement exists.
+_xfo_raw = os.environ.get("X_FRAME_OPTIONS", "").strip().upper()
+X_FRAME_OPTIONS = _xfo_raw or ("DENY" if _PRODUCTION_MODE else "SAMEORIGIN")
 
 
 # ============================================================
@@ -102,6 +301,7 @@ INSTALLED_APPS = [
 
     # Third-party applications
     "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
 
     # GreenNest applications
@@ -123,6 +323,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "config.security.ApiContentSecurityPolicyMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
 
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -187,6 +389,11 @@ if DATABASE_URL:
         )
     }
 else:
+    if _PRODUCTION_MODE:
+        raise ImproperlyConfigured(
+            "DATABASE_URL environment variable is required in production. "
+            "SQLite fallback is only allowed for local development."
+        )
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
@@ -266,6 +473,25 @@ STORAGES = {
 # Allow React frontend on Vercel and local dev servers
 # ============================================================
 
+# ============================================================
+# CONTENT SECURITY POLICY
+# ============================================================
+# Django 6.1+ built-in CSP middleware. API responses get a strict default-deny
+# CSP (safe to enforce: JSON API does not execute scripts/styles). The static
+# frontend CSP is delivered by Vercel headers (frontend/vercel.json) because the
+# SPA is separately hosted.
+# Frontend rollout: vercel.json ships CSP in Report-Only mode by default; switch
+# to enforced header after real-browser verification (see frontend/vercel.json).
+from config.csp import build_api_csp  # noqa: E402
+
+# Strict API CSP is safe to enforce; can be disabled only via explicit env.
+_API_CSP_ENABLED = os.environ.get("API_CSP_ENABLED", "True").lower() in ("true", "1", "yes")
+SECURE_CSP = {}  # applied per-response by config.security.ApiContentSecurityPolicyMiddleware
+# Optional report-only mirror for observation (off by default).
+_API_CSP_REPORT_ONLY = os.environ.get("API_CSP_REPORT_ONLY", "False").lower() in ("true", "1", "yes")
+SECURE_CSP_REPORT_ONLY = build_api_csp() if _API_CSP_REPORT_ONLY else {}
+
+
 _DEFAULT_CORS_ORIGINS = ["https://greennest-frontend.vercel.app"]
 if DEBUG:
     _DEFAULT_CORS_ORIGINS += [
@@ -284,6 +510,39 @@ if DEBUG:
             CORS_ALLOWED_ORIGINS.append(_dev_origin)
 
 CORS_ALLOW_CREDENTIALS = True
+
+# Refresh tokens are transported in an HttpOnly cookie. Cross-site frontend
+# deployments (Vercel -> Render) require SameSite=None + Secure. Local HTTP dev
+# cannot use Secure cookies, so dev defaults to Lax unless explicitly overridden.
+CSRF_COOKIE_HTTPONLY = False  # frontend may read non-HttpOnly CSRF cookie in same-origin dev
+CSRF_COOKIE_SAMESITE = os.environ.get("CSRF_COOKIE_SAMESITE", "Lax" if DEBUG else "None")
+# Session cookie stays Lax by default; it is not used by the SPA API auth flow.
+SESSION_COOKIE_SAMESITE = os.environ.get("SESSION_COOKIE_SAMESITE", "Lax")
+CSRF_COOKIE_SECURE = _env_bool("CSRF_COOKIE_SECURE", not DEBUG)
+SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", not DEBUG)
+if CSRF_COOKIE_SAMESITE == "None" and not CSRF_COOKIE_SECURE:
+    if DEBUG:
+        CSRF_COOKIE_SAMESITE = "Lax"
+    else:
+        raise ImproperlyConfigured(
+            "CSRF_COOKIE_SECURE must be True when CSRF_COOKIE_SAMESITE is 'None'."
+        )
+
+AUTH_REFRESH_COOKIE_NAME = os.environ.get("AUTH_REFRESH_COOKIE_NAME", "greennest_refresh")
+AUTH_REFRESH_COOKIE_PATH = os.environ.get("AUTH_REFRESH_COOKIE_PATH", "/api/auth/")
+AUTH_REFRESH_COOKIE_SAMESITE = os.environ.get(
+    "AUTH_REFRESH_COOKIE_SAMESITE", "Lax" if DEBUG else "None"
+)
+# Browsers reject SameSite=None cookies without Secure. Default to the secure
+# setting, but never emit an invalid insecure SameSite=None cookie.
+AUTH_REFRESH_COOKIE_SECURE = _env_bool("AUTH_REFRESH_COOKIE_SECURE", not DEBUG)
+if AUTH_REFRESH_COOKIE_SAMESITE == "None" and not AUTH_REFRESH_COOKIE_SECURE:
+    if DEBUG:
+        AUTH_REFRESH_COOKIE_SAMESITE = "Lax"
+    else:
+        raise ImproperlyConfigured(
+            "AUTH_REFRESH_COOKIE_SECURE must be True when AUTH_REFRESH_COOKIE_SAMESITE is 'None'."
+        )
 
 _DEFAULT_CSRF_ORIGINS = ["https://greennest-frontend.vercel.app"]
 if DEBUG:
@@ -381,17 +640,20 @@ ADMIN_NOTIFICATION_EMAIL = os.environ.get(
 # CLOUDINARY CONFIGURATION
 # ============================================================
 
-CLOUDINARY_CLOUD_NAME = os.environ.get(
-    "CLOUDINARY_CLOUD_NAME", ""
-)
+CLOUDINARY_CLOUD_NAME = os.environ.get("CLOUDINARY_CLOUD_NAME", "").strip()
+CLOUDINARY_API_KEY = os.environ.get("CLOUDINARY_API_KEY", "").strip()
+CLOUDINARY_API_SECRET = os.environ.get("CLOUDINARY_API_SECRET", "").strip()
 
-CLOUDINARY_API_KEY = os.environ.get(
-    "CLOUDINARY_API_KEY", ""
-)
-
-CLOUDINARY_API_SECRET = os.environ.get(
-    "CLOUDINARY_API_SECRET", ""
-)
+_cloudinary_parts = [
+    bool(CLOUDINARY_CLOUD_NAME),
+    bool(CLOUDINARY_API_KEY),
+    bool(CLOUDINARY_API_SECRET),
+]
+if any(_cloudinary_parts) and not all(_cloudinary_parts):
+    raise ImproperlyConfigured(
+        "Cloudinary configuration is incomplete. Set CLOUDINARY_CLOUD_NAME, "
+        "CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET together, or leave them unset."
+    )
 
 
 # ============================================================
@@ -399,17 +661,27 @@ CLOUDINARY_API_SECRET = os.environ.get(
 # API credentials can be added later
 # ============================================================
 
-RAZORPAY_KEY_ID = os.environ.get(
-    "RAZORPAY_KEY_ID", ""
-)
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "").strip()
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "").strip()
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "").strip()
 
-RAZORPAY_KEY_SECRET = os.environ.get(
-    "RAZORPAY_KEY_SECRET", ""
-)
-
-RAZORPAY_WEBHOOK_SECRET = os.environ.get(
-    "RAZORPAY_WEBHOOK_SECRET", ""
-)
+_razorpay_parts = [bool(RAZORPAY_KEY_ID), bool(RAZORPAY_KEY_SECRET)]
+if any(_razorpay_parts) and not all(_razorpay_parts):
+    raise ImproperlyConfigured(
+        "Razorpay configuration is incomplete. Set both RAZORPAY_KEY_ID and "
+        "RAZORPAY_KEY_SECRET, or leave both unset to disable Razorpay."
+    )
+# Webhook secret is required only when Razorpay is enabled; partial/isolated
+# webhook-secret config is also invalid to avoid ambiguous deployments.
+if RAZORPAY_WEBHOOK_SECRET and not all(_razorpay_parts):
+    raise ImproperlyConfigured(
+        "RAZORPAY_WEBHOOK_SECRET is set but Razorpay API credentials are incomplete. "
+        "Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET, or leave Razorpay settings unset."
+    )
+if _PRODUCTION_MODE and all(_razorpay_parts) and not RAZORPAY_WEBHOOK_SECRET:
+    raise ImproperlyConfigured(
+        "RAZORPAY_WEBHOOK_SECRET is required in production when Razorpay is enabled."
+    )
 
 
 # ============================================================
@@ -439,6 +711,10 @@ AUTH_USER_MODEL = "accounts.User"
 # ============================================================
 
 REST_FRAMEWORK = {
+    # Centralised handler keeps DRF's normal client errors intact and returns
+    # a generic response for unexpected server errors.
+    "EXCEPTION_HANDLER": "config.exceptions.safe_exception_handler",
+
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
@@ -452,6 +728,26 @@ REST_FRAMEWORK = {
     ),
 
     "PAGE_SIZE": 10,
+
+    # 0 ignores forwarded headers entirely and uses REMOTE_ADDR. Behind a
+    # trusted proxy that appends the real client IP, set DRF_NUM_PROXIES=1.
+    # Arbitrary leftmost X-Forwarded-For values are never trusted.
+    "NUM_PROXIES": _env_int("DRF_NUM_PROXIES", 0),
+
+    # Throttling is applied per-view for sensitive endpoints (auth, onboarding,
+    # payments). Counters live in the shared cache configured above.
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_login": os.environ.get("DRF_THROTTLE_AUTH_LOGIN", "10/min"),
+        "auth_refresh": os.environ.get("DRF_THROTTLE_AUTH_REFRESH", "60/min"),
+        "auth_logout": os.environ.get("DRF_THROTTLE_AUTH_LOGOUT", "10/min"),
+        "auth_register": os.environ.get("DRF_THROTTLE_AUTH_REGISTER", "5/hour"),
+        "auth_otp_verify": os.environ.get("DRF_THROTTLE_AUTH_OTP_VERIFY", "10/min"),
+        "auth_otp_resend": os.environ.get("DRF_THROTTLE_AUTH_OTP_RESEND", "5/hour"),
+        "seller_onboarding": os.environ.get(
+            "DRF_THROTTLE_SELLER_ONBOARDING", "5/hour"
+        ),
+        "payment_sensitive": os.environ.get("DRF_THROTTLE_PAYMENT_SENSITIVE", "30/min"),
+    },
 }
 
 
@@ -460,11 +756,25 @@ REST_FRAMEWORK = {
 # ============================================================
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
+    # Short-lived access tokens limit the window in which a stolen bearer
+    # token can be used. The frontend refreshes them transparently once.
+    "ACCESS_TOKEN_LIFETIME": timedelta(
+        minutes=_env_int("JWT_ACCESS_TOKEN_MINUTES", 15, minimum=1)
+    ),
 
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "REFRESH_TOKEN_LIFETIME": timedelta(
+        days=_env_int("JWT_REFRESH_TOKEN_DAYS", 7, minimum=1)
+    ),
 
     "AUTH_HEADER_TYPES": ("Bearer",),
+
+    # Each refresh returns a new refresh token and revokes the one used.
+    # Logout explicitly blacklists the active refresh token.
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+
+    # Refuse tokens for accounts that have been deactivated.
+    "CHECK_USER_IS_ACTIVE": True,
 }
 
 

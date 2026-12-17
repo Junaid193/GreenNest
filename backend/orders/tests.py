@@ -6,10 +6,13 @@ import smtplib
 from unittest.mock import MagicMock, patch
 
 from django.core import mail
+from django.core.cache import cache
 from django.core.management import call_command
+from django.conf import settings
 from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
+from rest_framework.settings import api_settings
 from rest_framework.test import APITestCase
 
 from accounts.models import User
@@ -33,6 +36,7 @@ from .models import Order, SellerSubOrder
 )
 class MultiSellerOrdersRazorpayReviewsTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.category = Category.objects.create(name='Indoor', slug='indoor', is_active=True)
 
         self.customer = User.objects.create_user(
@@ -741,3 +745,76 @@ class MultiSellerOrdersRazorpayReviewsTests(APITestCase):
         self.assertTrue(order.last_email_error)
         joined_logs = '\n'.join(captured_logs.output)
         self.assertNotIn('xkeysib-super-secret-admin-test', joined_logs)
+
+class PaymentEndpointThrottlingTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.customer = User.objects.create_user(
+            username='throttle_buyer',
+            email='throttlebuyer@greennest.test',
+            password='BuyerPassword123!',
+            phone_number='+919876543210',
+            role=User.Role.CUSTOMER,
+            is_active=True,
+            is_email_verified=True,
+        )
+
+    def tearDown(self):
+        cache.clear()
+        api_settings.reload()
+
+    def _auth(self):
+        res = self.client.post(
+            reverse('token_obtain_pair'),
+            {'username': 'throttle_buyer', 'password': 'BuyerPassword123!'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
+
+    def _apply_payment_throttle_rate(self):
+        from rest_framework.throttling import SimpleRateThrottle
+        api_settings.reload()
+        SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+        self.addCleanup(self._restore_payment_throttle_rate)
+
+    def _restore_payment_throttle_rate(self):
+        from rest_framework.throttling import SimpleRateThrottle
+        api_settings.reload()
+        SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+
+    def test_payment_verify_endpoint_is_throttled(self):
+        self._auth()
+        rates = {**settings.REST_FRAMEWORK.get('DEFAULT_THROTTLE_RATES', {}), 'payment_sensitive': '2/min'}
+        with override_settings(REST_FRAMEWORK={**settings.REST_FRAMEWORK, 'DEFAULT_THROTTLE_RATES': rates}):
+            self._apply_payment_throttle_rate()
+            for _ in range(2):
+                res = self.client.post(
+                    reverse('payment-verify'),
+                    {
+                        'razorpay_order_id': 'order_missing',
+                        'razorpay_payment_id': 'pay_missing',
+                        'razorpay_signature': 'sig_missing',
+                    },
+                    format='json',
+                )
+                # Normal app response (400/404 from service) ? not a throttle.
+                self.assertNotEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+            blocked = self.client.post(
+                reverse('payment-verify'),
+                {
+                    'razorpay_order_id': 'order_missing',
+                    'razorpay_payment_id': 'pay_missing',
+                    'razorpay_signature': 'sig_missing',
+                },
+                format='json',
+            )
+        self.assertEqual(blocked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_payment_config_remains_accessible_without_sensitive_throttle(self):
+        # Read-only config endpoint should remain usable for authenticated users.
+        self._auth()
+        res = self.client.get(reverse('payment-config'))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('razorpay_enabled', res.data)

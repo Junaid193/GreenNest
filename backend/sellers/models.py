@@ -61,3 +61,40 @@ class SellerProfile(models.Model):
 
     def __str__(self):
         return f'{self.business_name} ({self.approval_status})'
+
+
+class SellerNotice(models.Model):
+    """Administrative notice sent by an admin/superadmin to a seller."""
+
+    class NoticeType(models.TextChoices):
+        INFO = 'INFO', 'Information'
+        WARNING = 'WARNING', 'Warning'
+        ACTION_REQUIRED = 'ACTION_REQUIRED', 'Action required'
+
+    seller = models.ForeignKey(
+        SellerProfile,
+        on_delete=models.CASCADE,
+        related_name='notices',
+    )
+    title = models.CharField(max_length=200)
+    message = models.TextField()
+    notice_type = models.CharField(
+        max_length=20,
+        choices=NoticeType.choices,
+        default=NoticeType.INFO,
+    )
+    is_read = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='sent_seller_notices',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Notice to {self.seller.business_name}: {self.title}'

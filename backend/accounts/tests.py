@@ -1,15 +1,19 @@
 from datetime import timedelta
 import re
 import smtplib
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from django.conf import settings
 from django.core import mail
-from django.test import Client, override_settings
+from django.core.cache import cache
+from django.db import connection
+from django.test import Client, SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 import requests
 from rest_framework import status
+from rest_framework.settings import api_settings
 from rest_framework.test import APITestCase
 
 from addresses.models import Address
@@ -17,6 +21,104 @@ from cart.models import Cart, CartItem
 from categories.models import Category
 from products.models import Product
 from .models import EmailVerificationOTP, User
+
+
+# Settings probes deliberately bypass django.setup(), so normal settings and
+# their unconditional SECRET_KEY validation apply. argv is no longer consulted
+# by settings; these probes still pass an explicit strong value.
+_PROBE_SECRET_KEY = 'test-only-probe-key-' + 'aB3xY9qZ' * 7
+
+
+class ProductionSettingsSecurityTests(SimpleTestCase):
+    def _run_settings_probe(self, *, env_overrides: dict[str, str | None], argv: list[str]):
+        import os
+        import subprocess
+        import sys
+
+        env = os.environ.copy()
+        # Isolate from the developer's local .env / shell vars so the probe
+        # reflects only the scenario being tested.
+        for key in ('SECRET_KEY', 'DEBUG'):
+            env.pop(key, None)
+        for key, value in env_overrides.items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
+
+        backend_dir = Path(settings.BASE_DIR)
+        # Re-exec the settings source in a clean namespace with _load_dotenv
+        # no-oped so the developer's local backend/.env does not influence the
+        # production-safety assertions.
+        code = r'''
+import os, sys, pathlib, types
+sys.argv = {argv!r}
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
+backend_dir = pathlib.Path({backend_dir!r})
+settings_path = backend_dir / 'config' / 'settings.py'
+source = settings_path.read_text(encoding='utf-8')
+# Neutralize dotenv loading so only explicit env vars are considered.
+source = source.replace(
+    "_load_dotenv(BASE_DIR / \".env\")",
+    "def _load_dotenv(_p): return None  # no-op in probe\n_load_dotenv(BASE_DIR / \".env\")",
+)
+mod = types.ModuleType('_settings_probe')
+mod.__file__ = str(settings_path)
+mod.__package__ = 'config'
+g = mod.__dict__
+exec(compile(source, str(settings_path), 'exec'), g)
+print('DEBUG=' + str(g['DEBUG']))
+print('SECRET_KEY=' + str(g['SECRET_KEY']))
+'''.format(argv=argv, backend_dir=str(backend_dir))
+        return subprocess.run(
+            [sys.executable, '-c', code],
+            cwd=str(backend_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_missing_secret_key_fails_when_debug_false(self):
+        proc = self._run_settings_probe(
+            env_overrides={'DEBUG': 'False', 'SECRET_KEY': ''},
+            argv=['manage.py', 'check'],
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        combined = (proc.stdout or '') + (proc.stderr or '')
+        self.assertIn('SECRET_KEY environment variable is required', combined)
+
+    def test_debug_defaults_to_false_when_unset(self):
+        # Provide a strong SECRET_KEY so settings can load, but omit DEBUG.
+        # DEBUG must default to False (safe production default).
+        proc = self._run_settings_probe(
+            env_overrides={'DEBUG': None, 'SECRET_KEY': _PROBE_SECRET_KEY},
+            argv=['manage.py', 'check'],
+        )
+        self.assertEqual(proc.returncode, 0, msg=(proc.stdout or '') + (proc.stderr or ''))
+        self.assertIn('DEBUG=False', proc.stdout)
+
+    def test_local_dev_requires_explicit_secret_key_when_debug_true(self):
+        # Predictable fallback keys are no longer available outside automated
+        # tests. Local development supplies its key explicitly through .env;
+        # a missing key fails with a clear configuration error even in DEBUG.
+        proc = self._run_settings_probe(
+            env_overrides={'DEBUG': 'True', 'SECRET_KEY': None},
+            argv=['manage.py', 'check'],
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        combined = (proc.stdout or '') + (proc.stderr or '')
+        self.assertIn('SECRET_KEY environment variable is required', combined)
+        self.assertNotIn('django-insecure-local-development-only-key', combined)
+
+    def test_explicit_secret_key_preserved_in_production_mode(self):
+        proc = self._run_settings_probe(
+            env_overrides={'DEBUG': 'False', 'SECRET_KEY': _PROBE_SECRET_KEY},
+            argv=['manage.py', 'check'],
+        )
+        self.assertEqual(proc.returncode, 0, msg=(proc.stdout or '') + (proc.stderr or ''))
+        self.assertIn('DEBUG=False', proc.stdout)
+        self.assertIn('SECRET_KEY=' + _PROBE_SECRET_KEY, proc.stdout)
 
 
 def extract_otp_from_email(email_message) -> str:
@@ -28,6 +130,7 @@ def extract_otp_from_email(email_message) -> str:
 @override_settings(ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'])
 class EmailVerificationAuthTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.register_url = reverse('register')
         self.verify_url = reverse('verify-email')
         self.resend_url = reverse('resend-otp')
@@ -40,6 +143,9 @@ class EmailVerificationAuthTests(APITestCase):
             'password': 'StrongPassword123!',
             'phone_number': '+919876543210',
         }
+
+    def tearDown(self):
+        cache.clear()
 
     def test_register_validates_email_format_and_duplicates(self):
         # Invalid email format
@@ -221,12 +327,101 @@ class EmailVerificationAuthTests(APITestCase):
         )
         self.assertEqual(login_res.status_code, status.HTTP_200_OK)
         self.assertIn('access', login_res.data)
-        self.assertIn('refresh', login_res.data)
+        # Refresh token is delivered as an HttpOnly cookie, not in the JSON body.
+        self.assertNotIn('refresh', login_res.data)
+        self.assertIn(settings.AUTH_REFRESH_COOKIE_NAME, login_res.cookies)
+        refresh_cookie = login_res.cookies[settings.AUTH_REFRESH_COOKIE_NAME]
+        self.assertTrue(refresh_cookie['httponly'])
 
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login_res.data['access']}")
         profile_res = self.client.get(self.profile_url)
         self.assertEqual(profile_res.status_code, status.HTTP_200_OK)
         self.assertTrue(profile_res.data['is_email_verified'])
+
+    def test_otp_payload_and_service_error_paths_are_covered(self):
+        for payload, expected_field in (
+            ({'otp': '123456'}, 'email'),
+            ({'email': 'botanic.user@example.com'}, 'otp'),
+            ({'email': 'not-an-email', 'otp': '123456'}, 'email'),
+            ({'email': 'botanic.user@example.com', 'otp': '12345'}, 'otp'),
+            ({'email': 'botanic.user@example.com', 'otp': 'abcdef'}, 'otp'),
+        ):
+            with self.subTest(expected_field=expected_field):
+                res = self.client.post(self.verify_url, payload, format='json')
+                self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(expected_field, res.data)
+
+        for payload in ({}, {'email': 'not-an-email'}):
+            with self.subTest(payload=payload):
+                res = self.client.post(self.resend_url, payload, format='json')
+                self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn('email', res.data)
+
+        unknown_verify = self.client.post(
+            self.verify_url,
+            {'email': 'unknown@greennest.test', 'otp': '123456'},
+            format='json',
+        )
+        self.assertEqual(unknown_verify.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertIn('detail', unknown_verify.data)
+
+        unknown_resend = self.client.post(
+            self.resend_url,
+            {'email': 'unknown@greennest.test'},
+            format='json',
+        )
+        self.assertEqual(unknown_resend.status_code, status.HTTP_404_NOT_FOUND)
+
+        verified_user = User.objects.create_user(
+            username='already_verified',
+            email='already-verified@greennest.test',
+            password='StrongPassword123!',
+            phone_number='+919876543210',
+            is_active=True,
+            is_email_verified=True,
+        )
+        already_verified_verify = self.client.post(
+            self.verify_url,
+            {'email': verified_user.email, 'otp': '123456'},
+            format='json',
+        )
+        self.assertEqual(already_verified_verify.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('already verified', already_verified_verify.data['detail'])
+
+        already_verified_resend = self.client.post(
+            self.resend_url,
+            {'email': verified_user.email},
+            format='json',
+        )
+        self.assertEqual(already_verified_resend.status_code, status.HTTP_400_BAD_REQUEST)
+
+        no_code_user = User.objects.create_user(
+            username='no_otp_record',
+            email='no-otp-record@greennest.test',
+            password='StrongPassword123!',
+            phone_number='+919876543211',
+            is_active=True,
+            is_email_verified=False,
+        )
+        no_code_verify = self.client.post(
+            self.verify_url,
+            {'email': no_code_user.email, 'otp': '123456'},
+            format='json',
+        )
+        self.assertEqual(no_code_verify.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('No active verification code', no_code_verify.data['detail'])
+
+        with patch('accounts.services.send_verification_email') as send_email_mock:
+            recovery_res = self.client.post(
+                self.resend_url,
+                {'email': no_code_user.email},
+                format='json',
+            )
+        self.assertEqual(recovery_res.status_code, status.HTTP_200_OK)
+        self.assertIn('expires_in_seconds', recovery_res.data)
+        self.assertIn('resend_cooldown_seconds', recovery_res.data)
+        self.assertTrue(EmailVerificationOTP.objects.filter(user=no_code_user).exists())
+        send_email_mock.assert_called_once()
 
     @override_settings(
         EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
@@ -255,6 +450,7 @@ class EmailVerificationAuthTests(APITestCase):
 @override_settings(ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'])
 class MobileNumberAndAdminAccessControlTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.register_url = reverse('register')
         self.seller_register_url = reverse('seller-register')
         self.login_url = reverse('token_obtain_pair')
@@ -395,7 +591,10 @@ class MobileNumberAndAdminAccessControlTests(APITestCase):
         self.assertEqual(get_res.status_code, status.HTTP_200_OK)
         self.assertTrue(get_res.data['requires_phone_number'])
         self.assertNotIn('is_staff', get_res.data)
-        self.assertNotIn('is_superuser', get_res.data)
+        # is_superuser is exposed read-only so frontend can route superadmins safely;
+        # Django admin access is still controlled by Django's own is_staff flag.
+        self.assertIn('is_superuser', get_res.data)
+        self.assertFalse(get_res.data['is_superuser'])
         self.assertFalse(get_res.data['is_admin'])
 
         # Updating email without phone number is rejected
@@ -469,14 +668,16 @@ class MobileNumberAndAdminAccessControlTests(APITestCase):
         self.assertEqual(web_client.get('/admin/accounts/user/').status_code, 200)
         self.assertEqual(web_client.get('/admin/orders/order/').status_code, 200)
 
-        # Superuser with role=CUSTOMER is decoupled from storefront admin APIs and profile.is_admin
+        # Django superuser is treated as storefront superadmin for dashboard/API access
+        # (fixes superadmin misrouting when role is stale), but this does NOT grant Django /admin/
+        # access unless is_staff is true (Django controls /admin/).
         self._auth_as('super_admin', 'SuperPassword123!')
         profile_res = self.client.get(self.profile_url)
         self.assertEqual(profile_res.status_code, status.HTTP_200_OK)
-        self.assertFalse(profile_res.data['is_admin'])
+        self.assertTrue(profile_res.data['is_admin'])
+        self.assertTrue(profile_res.data['is_superuser'])
         self.assertNotIn('is_staff', profile_res.data)
-        self.assertNotIn('is_superuser', profile_res.data)
-        self.assertEqual(self.client.get(self.admin_overview_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.client.get(self.admin_overview_url).status_code, status.HTTP_200_OK)
 
         # Storefront admin (role=ADMIN) cannot deactivate Django superuser via storefront API
         self._auth_as('store_admin', 'StoreAdminPassword123!')
@@ -544,6 +745,160 @@ class MobileNumberAndAdminAccessControlTests(APITestCase):
 
 @override_settings(
     ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'],
+    EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+)
+class AuthThrottlingTests(APITestCase):
+    """DRF throttling returns 429 for abusive auth bursts but allows normal use."""
+
+    def setUp(self):
+        cache.clear()
+        self.register_url = reverse('register')
+        self.verify_url = reverse('verify-email')
+        self.resend_url = reverse('resend-otp')
+        self.login_url = reverse('token_obtain_pair')
+
+    def tearDown(self):
+        cache.clear()
+        api_settings.reload()
+
+    def _throttle_settings(self, **overrides):
+        rates = {
+            **settings.REST_FRAMEWORK.get('DEFAULT_THROTTLE_RATES', {}),
+            **overrides,
+        }
+        return override_settings(
+            REST_FRAMEWORK={**settings.REST_FRAMEWORK, 'DEFAULT_THROTTLE_RATES': rates}
+        )
+
+    def _apply_throttle_rates(self):
+        # DRF caches THROTTLE_RATES on the class at import time; reload() updates
+        # api_settings but not the class attribute, so we sync it for tests.
+        from rest_framework.throttling import SimpleRateThrottle
+
+        api_settings.reload()
+        SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+        self.addCleanup(self._restore_throttle_rates)
+
+    def _restore_throttle_rates(self):
+        from rest_framework.throttling import SimpleRateThrottle
+
+        api_settings.reload()
+        SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+
+    def test_login_throttled_after_limit(self):
+        with self._throttle_settings(auth_login='2/min'):
+            self._apply_throttle_rates()
+            for i in range(2):
+                res = self.client.post(
+                    self.login_url,
+                    {'username': f'nobody{i}', 'password': 'WrongPass123!'},
+                    format='json',
+                )
+                self.assertNotEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+            blocked = self.client.post(
+                self.login_url,
+                {'username': 'nobody2', 'password': 'WrongPass123!'},
+                format='json',
+            )
+        self.assertEqual(blocked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_register_throttled_after_limit(self):
+        with self._throttle_settings(auth_register='2/min'):
+            self._apply_throttle_rates()
+            for i in range(2):
+                res = self.client.post(
+                    self.register_url,
+                    {
+                        'username': f'throttle_reg_{i}',
+                        'email': f'throttle_reg_{i}@example.com',
+                        'password': 'StrongPassword123!',
+                        'phone_number': '+919876543210',
+                    },
+                    format='json',
+                )
+                self.assertNotEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+            blocked = self.client.post(
+                self.register_url,
+                {
+                    'username': 'throttle_reg_blocked',
+                    'email': 'throttle_reg_blocked@example.com',
+                    'password': 'StrongPassword123!',
+                    'phone_number': '+919876543210',
+                },
+                format='json',
+            )
+        self.assertEqual(blocked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_otp_verify_throttled_after_limit(self):
+        # Pre-create a verified user so the endpoint returns a normal 400 (not 429) per call.
+        User.objects.create_user(
+            username='otp_throttle_user',
+            email='otp_throttle@example.com',
+            password='StrongPassword123!',
+            phone_number='+919876543210',
+            is_active=True,
+            is_email_verified=True,
+        )
+        with self._throttle_settings(auth_otp_verify='2/min'):
+            self._apply_throttle_rates()
+            for _ in range(2):
+                res = self.client.post(
+                    self.verify_url,
+                    {'email': 'otp_throttle@example.com', 'otp': '123456'},
+                    format='json',
+                )
+                self.assertNotEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+            blocked = self.client.post(
+                self.verify_url,
+                {'email': 'otp_throttle@example.com', 'otp': '123456'},
+                format='json',
+            )
+        self.assertEqual(blocked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_otp_resend_throttled_after_limit(self):
+        with self._throttle_settings(auth_otp_resend='2/min'):
+            self._apply_throttle_rates()
+            for _ in range(2):
+                res = self.client.post(
+                    self.resend_url,
+                    {'email': 'nobody@example.com'},
+                    format='json',
+                )
+                # 404 (unknown email) is the normal app response, not a throttle.
+                self.assertNotEqual(res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+            blocked = self.client.post(
+                self.resend_url,
+                {'email': 'nobody@example.com'},
+                format='json',
+            )
+        self.assertEqual(blocked.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+    def test_legitimate_login_still_works_with_throttling_enabled(self):
+        User.objects.create_user(
+            username='legit_user',
+            email='legit@example.com',
+            password='StrongPassword123!',
+            phone_number='+919876543210',
+            is_active=True,
+            is_email_verified=True,
+        )
+        with self._throttle_settings(auth_login='10/min'):
+            self._apply_throttle_rates()
+            res = self.client.post(
+                self.login_url,
+                {'username': 'legit_user', 'password': 'StrongPassword123!'},
+                format='json',
+            )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res.data)
+
+
+@override_settings(
+    ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'],
     EMAIL_BACKEND='config.email_backends.BrevoEmailBackend',
     BREVO_API_KEY='xkeysib-test-secret-never-logged',
     BREVO_API_URL='https://api.brevo.com/v3/smtp/email',
@@ -553,6 +908,7 @@ class MobileNumberAndAdminAccessControlTests(APITestCase):
 )
 class BrevoEmailIntegrationTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.register_url = reverse('register')
         self.verify_url = reverse('verify-email')
         self.resend_url = reverse('resend-otp')
@@ -655,3 +1011,263 @@ class BrevoEmailIntegrationTests(APITestCase):
 
         self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertFalse(User.objects.filter(username='brevo_user').exists())
+class HealthCheckEndpointTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.url = reverse('health-check')
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_health_endpoint_returns_200_and_expected_json(self):
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data, {'status': 'ok', 'database': 'ok'})
+
+    def test_health_endpoint_does_not_require_authentication(self):
+        # No credentials set; endpoint must still be publicly reachable.
+        self.client.credentials()
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+    def test_health_endpoint_returns_503_when_database_unavailable(self):
+        with patch('accounts.views.connection.cursor', side_effect=Exception('db down')):
+            res = self.client.get(self.url)
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(res.data, {'status': 'unhealthy', 'database': 'unavailable'})
+        # Must not leak internal exception details.
+        self.assertNotIn('db down', str(res.data))
+
+
+class SecurityHeadersSettingsTests(SimpleTestCase):
+    def _probe_settings(self, *, debug: str, extra_env: dict[str, str | None] | None = None):
+        import os
+        import subprocess
+        import sys
+
+        env = os.environ.copy()
+        for key in (
+            'SECRET_KEY', 'DEBUG', 'SECURE_SSL_REDIRECT',
+            'SECURE_HSTS_SECONDS', 'SECURE_HSTS_INCLUDE_SUBDOMAINS', 'SECURE_HSTS_PRELOAD',
+        ):
+            env.pop(key, None)
+        env['DEBUG'] = debug
+        env['SECRET_KEY'] = _PROBE_SECRET_KEY
+        for k, v in (extra_env or {}).items():
+            if v is None:
+                env.pop(k, None)
+            else:
+                env[k] = v
+
+        backend_dir = Path(settings.BASE_DIR)
+        code = r'''
+import os, sys, pathlib, types
+sys.argv = ['manage.py', 'check']
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
+backend_dir = pathlib.Path({backend_dir!r})
+settings_path = backend_dir / 'config' / 'settings.py'
+source = settings_path.read_text(encoding='utf-8')
+source = source.replace(
+    "_load_dotenv(BASE_DIR / \".env\")",
+    "def _load_dotenv(_p): return None\n_load_dotenv(BASE_DIR / \".env\")",
+)
+mod = types.ModuleType('_settings_probe')
+mod.__file__ = str(settings_path)
+mod.__package__ = 'config'
+g = mod.__dict__
+exec(compile(source, str(settings_path), 'exec'), g)
+for name in (
+    'DEBUG','SECURE_SSL_REDIRECT','SECURE_PROXY_SSL_HEADER',
+    'SECURE_HSTS_SECONDS','SECURE_HSTS_INCLUDE_SUBDOMAINS','SECURE_HSTS_PRELOAD',
+):
+    print(name + '=' + repr(g.get(name)))
+'''.format(backend_dir=str(backend_dir))
+        proc = subprocess.run([sys.executable, '-c', code], cwd=str(backend_dir), env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, msg=(proc.stdout or '') + (proc.stderr or ''))
+        values = {}
+        for line in proc.stdout.splitlines():
+            if '=' in line:
+                k, v = line.split('=', 1)
+                values[k.strip()] = v.strip()
+        return values
+
+    def test_hsts_disabled_when_debug_true(self):
+        vals = self._probe_settings(debug='True', extra_env={'SECURE_HSTS_SECONDS': '31536000', 'SECURE_HSTS_INCLUDE_SUBDOMAINS': 'True', 'SECURE_HSTS_PRELOAD': 'True'})
+        self.assertEqual(vals['DEBUG'], 'True')
+        self.assertEqual(vals['SECURE_HSTS_SECONDS'], '0')
+        self.assertEqual(vals['SECURE_HSTS_INCLUDE_SUBDOMAINS'], 'False')
+        self.assertEqual(vals['SECURE_HSTS_PRELOAD'], 'False')
+
+    def test_hsts_conservative_default_in_production(self):
+        vals = self._probe_settings(debug='False')
+        self.assertEqual(vals['DEBUG'], 'False')
+        # Conservative rollout default (5 minutes) unless explicitly configured.
+        self.assertEqual(vals['SECURE_HSTS_SECONDS'], '300')
+        self.assertEqual(vals['SECURE_HSTS_INCLUDE_SUBDOMAINS'], 'False')
+        self.assertEqual(vals['SECURE_HSTS_PRELOAD'], 'False')
+
+    def test_hsts_respects_explicit_production_values(self):
+        vals = self._probe_settings(debug='False', extra_env={'SECURE_HSTS_SECONDS': '3600', 'SECURE_HSTS_INCLUDE_SUBDOMAINS': 'False', 'SECURE_HSTS_PRELOAD': 'False'})
+        self.assertEqual(vals['SECURE_HSTS_SECONDS'], '3600')
+        self.assertEqual(vals['SECURE_HSTS_INCLUDE_SUBDOMAINS'], 'False')
+        self.assertEqual(vals['SECURE_HSTS_PRELOAD'], 'False')
+
+    def test_secure_ssl_redirect_forced_off_in_debug(self):
+        vals = self._probe_settings(debug='True', extra_env={'SECURE_SSL_REDIRECT': 'True'})
+        self.assertEqual(vals['DEBUG'], 'True')
+        self.assertEqual(vals['SECURE_SSL_REDIRECT'], 'False')
+
+    def test_secure_ssl_redirect_enabled_in_production_when_configured(self):
+        vals = self._probe_settings(debug='False', extra_env={'SECURE_SSL_REDIRECT': 'True'})
+        self.assertEqual(vals['DEBUG'], 'False')
+        self.assertEqual(vals['SECURE_SSL_REDIRECT'], 'True')
+
+    def test_secure_proxy_ssl_header_preserved_for_render(self):
+        vals = self._probe_settings(debug='False')
+        self.assertEqual(vals['SECURE_PROXY_SSL_HEADER'], "('HTTP_X_FORWARDED_PROTO', 'https')")
+
+
+class SecurityHeadersRuntimeTests(APITestCase):
+    def test_hsts_header_present_when_enabled(self):
+        with override_settings(
+            DEBUG=False,
+            SECURE_HSTS_SECONDS=300,
+            SECURE_HSTS_INCLUDE_SUBDOMAINS=False,
+            SECURE_HSTS_PRELOAD=False,
+            SECURE_SSL_REDIRECT=False,
+            SECURE_SSL_HOST=None,
+            ALLOWED_HOSTS=['testserver', 'localhost'],
+        ):
+            client = Client()
+            resp = client.get('/api/health/', secure=True)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get('Strict-Transport-Security'), 'max-age=300')
+
+    def test_hsts_header_absent_when_debug_true(self):
+        with override_settings(
+            DEBUG=True,
+            SECURE_HSTS_SECONDS=0,
+            SECURE_HSTS_INCLUDE_SUBDOMAINS=False,
+            SECURE_HSTS_PRELOAD=False,
+            SECURE_SSL_REDIRECT=False,
+            ALLOWED_HOSTS=['testserver', 'localhost'],
+        ):
+            client = Client()
+            resp = client.get('/api/health/', secure=True)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsNone(resp.get('Strict-Transport-Security'))
+
+    def test_https_redirect_when_enabled(self):
+        with override_settings(
+            DEBUG=False,
+            SECURE_SSL_REDIRECT=True,
+            SECURE_SSL_HOST=None,
+            SECURE_HSTS_SECONDS=0,
+            SECURE_HSTS_INCLUDE_SUBDOMAINS=False,
+            SECURE_HSTS_PRELOAD=False,
+            ALLOWED_HOSTS=['testserver', 'localhost'],
+        ):
+            client = Client()
+            resp = client.get('/api/health/', secure=False)
+        self.assertEqual(resp.status_code, 301)
+        self.assertTrue(resp['Location'].startswith('https://'))
+
+    def test_no_https_redirect_when_disabled(self):
+        with override_settings(
+            DEBUG=False,
+            SECURE_SSL_REDIRECT=False,
+            SECURE_HSTS_SECONDS=0,
+            SECURE_HSTS_INCLUDE_SUBDOMAINS=False,
+            SECURE_HSTS_PRELOAD=False,
+            ALLOWED_HOSTS=['testserver', 'localhost'],
+        ):
+            client = Client()
+            resp = client.get('/api/health/', secure=False)
+        self.assertEqual(resp.status_code, 200)
+
+@override_settings(ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'])
+class UsernameOrEmailLoginTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.login_url = reverse('token_obtain_pair')
+        self.password = 'StrongPassword123!'
+        self.user = User.objects.create_user(
+            username='login_customer',
+            email='login_customer@greennest.test',
+            password=self.password,
+            role=User.Role.CUSTOMER,
+            is_active=True,
+            is_email_verified=True,
+        )
+
+    def test_login_succeeds_with_username(self):
+        res = self.client.post(
+            self.login_url,
+            {'username': self.user.username, 'password': self.password},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res.data)
+        self.assertNotIn('refresh', res.data)
+        self.assertIn(settings.AUTH_REFRESH_COOKIE_NAME, res.cookies)
+
+    def test_login_succeeds_with_email(self):
+        res = self.client.post(
+            self.login_url,
+            {'username': self.user.email, 'password': self.password},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res.data)
+        self.assertNotIn('refresh', res.data)
+        self.assertIn(settings.AUTH_REFRESH_COOKIE_NAME, res.cookies)
+
+    def test_login_with_email_is_case_insensitive(self):
+        res = self.client.post(
+            self.login_url,
+            {'username': 'LOGIN_CUSTOMER@GREENNEST.TEST', 'password': self.password},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertSetEqual(set(res.data.keys()), {'access'})
+        self.assertIn(settings.AUTH_REFRESH_COOKIE_NAME, res.cookies)
+
+    def test_login_rejects_incorrect_password_for_username(self):
+        res = self.client.post(
+            self.login_url,
+            {'username': self.user.username, 'password': 'WrongPassword999!'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn('access', res.data)
+
+    def test_login_rejects_incorrect_password_for_email(self):
+        res = self.client.post(
+            self.login_url,
+            {'username': self.user.email, 'password': 'WrongPassword999!'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn('access', res.data)
+
+    def test_login_rejects_unknown_email(self):
+        res = self.client.post(
+            self.login_url,
+            {'username': 'nobody@greennest.test', 'password': self.password},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn('access', res.data)
+
+    def test_inactive_verified_user_cannot_login(self):
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+
+        res = self.client.post(
+            self.login_url,
+            {'username': self.user.username, 'password': self.password},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertNotIn('access', res.data)
+        self.assertNotIn('refresh', res.data)

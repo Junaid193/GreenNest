@@ -1,9 +1,11 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getUserRoleFlags } from '../../utils/userRoles';
 import LoadingSpinner from './LoadingSpinner';
 
 export default function ProtectedRoute({ children, allowedRoles = null }) {
   const { user, isAuthenticated, loading } = useAuth();
+  const { isAdmin, isSeller } = getUserRoleFlags(user);
   const location = useLocation();
 
   if (loading) {
@@ -20,10 +22,10 @@ export default function ProtectedRoute({ children, allowedRoles = null }) {
 
   if (Array.isArray(allowedRoles)) {
     const hasAccess =
-      allowedRoles.includes(user?.role) ||
-      (allowedRoles.includes('ADMIN') && Boolean(user?.is_admin));
+      (allowedRoles.includes('ADMIN') && isAdmin) ||
+      (allowedRoles.includes('SELLER') && isSeller);
     if (!hasAccess) {
-      return <Navigate to="/" replace />;
+      return <Navigate to={isAdmin ? '/admin/dashboard' : '/'} replace />;
     }
   }
 

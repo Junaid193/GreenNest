@@ -136,4 +136,22 @@ export const sellerService = {
     const { data } = await apiClient.get('/sellers/reviews/');
     return data;
   },
+
+  async getNotices() {
+    const { data } = await apiClient.get('/sellers/notices/');
+    const items = Array.isArray(data?.results)
+      ? data.results
+      : Array.isArray(data)
+        ? data
+        : [];
+    return {
+      items,
+      count: data?.count ?? items.length,
+    };
+  },
+
+  async markNoticeRead(noticeId) {
+    const { data } = await apiClient.patch(`/sellers/notices/${noticeId}/read/`);
+    return data;
+  },
 };

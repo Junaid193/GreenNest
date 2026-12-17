@@ -10,7 +10,8 @@ class IsAdminRole(BasePermission):
         return bool(
             request.user
             and request.user.is_authenticated
-            and request.user.role == User.Role.ADMIN
+            and request.user.is_active
+            and (request.user.role == User.Role.ADMIN or request.user.is_superuser)
         )
 
 
@@ -21,6 +22,7 @@ class IsSellerRole(BasePermission):
         return bool(
             request.user
             and request.user.is_authenticated
+            and request.user.is_active
             and request.user.role == User.Role.SELLER
             and hasattr(request.user, 'seller_profile')
         )
@@ -33,6 +35,7 @@ class IsApprovedSeller(BasePermission):
         if not (
             request.user
             and request.user.is_authenticated
+            and request.user.is_active
             and request.user.role == User.Role.SELLER
             and hasattr(request.user, 'seller_profile')
         ):
@@ -44,4 +47,9 @@ class IsProductOwner(BasePermission):
     message = 'You do not have permission to access or modify another seller’s product.'
 
     def has_object_permission(self, request, view, obj):
-        return bool(request.user and obj.seller_id == request.user.id)
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and request.user.is_active
+            and obj.seller_id == request.user.id
+        )

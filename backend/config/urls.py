@@ -1,12 +1,12 @@
 from django.contrib import admin
 from django.urls import path, include
-from rest_framework_simplejwt.views import TokenRefreshView
 
 from accounts import views
-from accounts.views import GreenNestTokenObtainPairView
+from accounts.views import GreenNestTokenObtainPairView, GreenNestTokenRefreshView
 
 urlpatterns = [
     path('', views.home, name='home'),
+    path('api/health/', views.health_check, name='health-check'),
     path('admin/', admin.site.urls),
 
     path('api/', views.home, name='api-home'),
@@ -31,7 +31,7 @@ urlpatterns = [
 
     path(
         'api/auth/refresh/',
-        TokenRefreshView.as_view(),
+        GreenNestTokenRefreshView.as_view(),
         name='token_refresh'
     ),
 ]

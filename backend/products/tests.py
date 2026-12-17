@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -12,6 +13,7 @@ from products.models import Product, ProductImage
 
 class ProductAndCategoryPerformanceTests(APITestCase):
     def setUp(self):
+        cache.clear()
         self.category = Category.objects.create(name='Indoor', slug='indoor', is_active=True)
         self.seller = User.objects.create_user(
             username='seller_perf',
@@ -31,6 +33,9 @@ class ProductAndCategoryPerformanceTests(APITestCase):
             business_email='seller_perf@test.com',
             approval_status=SellerProfile.ApprovalStatus.APPROVED,
         )
+
+    def tearDown(self):
+        cache.clear()
 
     def _make_product(self, idx, **overrides):
         defaults = {

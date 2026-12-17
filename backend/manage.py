@@ -6,7 +6,17 @@ import sys
 
 def main():
     """Run administrative tasks."""
-    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
+    # The test command uses the dedicated settings module holding the only
+    # deterministic SECRET_KEY. Every other command (checks, migrations,
+    # runserver, WSGI/ASGI) uses normal settings and requires an env key.
+    # setdefault preserves an explicitly supplied DJANGO_SETTINGS_MODULE or
+    # --settings option.
+    settings_module = (
+        'config.test_settings'
+        if 'test' in sys.argv[1:]
+        else 'config.settings'
+    )
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', settings_module)
     try:
         from django.core.management import execute_from_command_line
     except ImportError as exc:

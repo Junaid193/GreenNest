@@ -89,22 +89,38 @@ class ResendOTPSerializer(serializers.Serializer):
 
 class GreenNestTokenObtainPairSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
-        username = attrs.get(self.username_field)
+        identifier = (attrs.get(self.username_field) or '').strip()
         password = attrs.get('password', '')
 
-        if username and password:
-            user = User.objects.filter(**{self.username_field: username}).first()
-            if user and user.check_password(password) and not user.is_active:
-                if not user.is_email_verified:
-                    raise AuthenticationFailed(
-                        {
-                            'detail': 'Please verify your email address before signing in.',
-                            'code': 'email_not_verified',
-                            'email': user.email,
-                        }
-                    )
+        # Allow sign-in with either username or email address (backward compatible).
+        user = None
+        if identifier:
+            user = User.objects.filter(username__iexact=identifier).first()
+            if user is None and '@' in identifier:
+                # Email lookup is case-insensitive; registration enforces uniqueness.
+                user = User.objects.filter(email__iexact=identifier.lower()).first()
+            if user is not None:
+                # Preserve the existing JWT/auth flow by authenticating against the
+                # canonical username field.
+                attrs[self.username_field] = getattr(user, User.USERNAME_FIELD)
+
+        if user and password and user.check_password(password) and not user.is_active:
+            if not user.is_email_verified:
+                raise AuthenticationFailed(
+                    {
+                        'detail': 'Please verify your email address before signing in.',
+                        'code': 'email_not_verified',
+                        'email': user.email,
+                    }
+                )
 
         return super().validate(attrs)
+
+
+class LogoutSerializer(serializers.Serializer):
+    """Refresh token to revoke when ending a session."""
+
+    refresh = serializers.CharField(required=True, allow_blank=False)
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
@@ -120,6 +136,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
     seller_status = serializers.SerializerMethodField()
     business_name = serializers.SerializerMethodField()
     is_admin = serializers.SerializerMethodField()
+    is_superuser = serializers.BooleanField(read_only=True)
     requires_phone_number = serializers.SerializerMethodField()
 
     class Meta:
@@ -132,6 +149,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'requires_phone_number',
             'role',
             'is_admin',
+            'is_superuser',
             'is_email_verified',
             'seller_status',
             'business_name',
@@ -142,6 +160,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'requires_phone_number',
             'role',
             'is_admin',
+            'is_superuser',
             'is_email_verified',
             'seller_status',
             'business_name',
@@ -163,8 +182,10 @@ class UserProfileSerializer(serializers.ModelSerializer):
         return attrs
 
     def get_is_admin(self, obj):
-        # Strictly decoupled from Django Admin flags (is_staff / is_superuser).
-        return obj.role == User.Role.ADMIN
+        # Application admin role grants admin dashboard/API access.
+        # A Django superuser is also treated as an admin (superadmin) so privileged
+        # accounts are never misrouted by a stale/mismatched role value.
+        return obj.role == User.Role.ADMIN or bool(obj.is_superuser)
 
     def get_requires_phone_number(self, obj):
         return not bool((obj.phone_number or '').strip())

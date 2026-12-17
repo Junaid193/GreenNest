@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Leaf } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { parseApiError } from '../utils/formatters';
+import { canAccessPath, getDashboardPath } from '../utils/userRoles';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -23,14 +24,11 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       const profile = await login(form);
-      if (location.state?.from?.pathname) {
+      const requestedPath = location.state?.from?.pathname;
+      if (requestedPath && canAccessPath(profile, requestedPath)) {
         navigate(redirectTo, { replace: true });
-      } else if (profile?.role === 'SELLER') {
-        navigate('/seller/dashboard', { replace: true });
-      } else if (profile?.role === 'ADMIN' || profile?.is_admin) {
-        navigate('/admin/dashboard', { replace: true });
       } else {
-        navigate('/', { replace: true });
+        navigate(getDashboardPath(profile), { replace: true });
       }
     } catch (err) {
       const data = err?.response?.data;
@@ -61,7 +59,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        {error && (
+                {error && (
           <div
             role="alert"
             className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
@@ -72,7 +70,7 @@ export default function LoginPage() {
                 to={`/verify-email?email=${encodeURIComponent(unverifiedEmail)}`}
                 className="mt-2 inline-block font-semibold text-forest underline"
               >
-                Verify {unverifiedEmail} now →
+                Verify {unverifiedEmail} now
               </Link>
             )}
           </div>
@@ -81,7 +79,7 @@ export default function LoginPage() {
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <div>
             <label htmlFor="login-username" className="block text-xs font-semibold uppercase tracking-wider text-muted">
-              Username
+              Username or Email
             </label>
             <input
               id="login-username"
@@ -90,6 +88,7 @@ export default function LoginPage() {
               autoComplete="username"
               value={form.username}
               onChange={(e) => setForm({ ...form, username: e.target.value })}
+              placeholder="e.g. yourname or you@example.com"
               className="mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/40 px-4 py-2.5 text-sm focus:border-forest focus:bg-white focus:outline-none"
             />
           </div>

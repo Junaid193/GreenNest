@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsApprovedSeller, IsProductOwner, IsSellerRole
 from accounts.services import EmailDeliveryError, issue_registration_otp
+from accounts.throttles import SellerOnboardingThrottle
 from orders.emails import send_customer_status_email
 from orders.models import Order, OrderItem, SellerSubOrder
 from orders.serializers import SellerSubOrderSerializer
@@ -25,8 +26,9 @@ from .cloudinary_service import (
     upload_store_logo,
     validate_image_file,
 )
-from .models import SellerProfile
+from .models import SellerNotice, SellerProfile
 from .serializers import (
+    AdminSellerNoticeSerializer,
     PublicSellerStoreSerializer,
     SellerProductSerializer,
     SellerProfileSerializer,
@@ -44,17 +46,39 @@ def _sync_primary_image_url(product: Product) -> None:
 
 class SellerRegisterAPIView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [SellerOnboardingThrottle]
 
     def post(self, request):
-        serializer = SellerRegisterSerializer(data=request.data)
+        serializer = SellerRegisterSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
+
+        is_existing_user_apply = bool(request.user and request.user.is_authenticated)
 
         try:
             with transaction.atomic():
                 user, profile = serializer.save()
-                issue_registration_otp(user)
+                # Only brand-new (unauthenticated) registrations need email OTP.
+                # An authenticated, already-verified customer keeps their account active.
+                if not is_existing_user_apply:
+                    issue_registration_otp(user)
         except EmailDeliveryError as err:
             return Response({'detail': err.detail}, status=err.status_code)
+
+        if is_existing_user_apply:
+            return Response(
+                {
+                    'message': (
+                        'Seller application submitted for your existing account. '
+                        'It is pending administrator review.'
+                    ),
+                    'username': user.username,
+                    'email': user.email,
+                    'business_name': profile.business_name,
+                    'approval_status': profile.approval_status,
+                    'requires_verification': False,
+                },
+                status=status.HTTP_201_CREATED,
+            )
 
         return Response(
             {
@@ -76,14 +100,53 @@ class SellerRegisterAPIView(APIView):
 
 class SellerProfileAPIView(generics.RetrieveUpdateAPIView):
     serializer_class = SellerProfileSerializer
-    permission_classes = [IsSellerRole]
+
+    def get_permissions(self):
+        # Pending/rejected/suspended sellers may read their application status,
+        # but only an approved seller may change store profile details.
+        if self.request.method in ('PUT', 'PATCH', 'DELETE'):
+            return [IsApprovedSeller()]
+        return [IsSellerRole()]
 
     def get_object(self):
         return self.request.user.seller_profile
 
 
-class SellerLogoUploadAPIView(APIView):
+class SellerNoticeListAPIView(generics.ListAPIView):
+    """Admin notices visible to the authenticated seller only."""
+
+    serializer_class = AdminSellerNoticeSerializer
     permission_classes = [IsSellerRole]
+
+    def get_queryset(self):
+        return (
+            SellerNotice.objects.filter(seller=self.request.user.seller_profile)
+            .select_related('created_by', 'seller')
+            .order_by('-created_at')
+        )
+
+
+class SellerNoticeMarkReadAPIView(APIView):
+    """Mark one of the authenticated seller's notices as read."""
+
+    permission_classes = [IsSellerRole]
+
+    def patch(self, request, pk):
+        notice = get_object_or_404(
+            SellerNotice.objects.filter(seller=request.user.seller_profile),
+            pk=pk,
+        )
+        if not notice.is_read:
+            notice.is_read = True
+            notice.save(update_fields=['is_read'])
+        return Response(
+            AdminSellerNoticeSerializer(notice).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class SellerLogoUploadAPIView(APIView):
+    permission_classes = [IsApprovedSeller]
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
@@ -571,7 +634,7 @@ class SellerProductImageDetailAPIView(APIView):
 
 class SellerOrderListAPIView(generics.ListAPIView):
     serializer_class = SellerSubOrderSerializer
-    permission_classes = [IsSellerRole]
+    permission_classes = [IsApprovedSeller]
 
     def get_queryset(self):
         qs = (
@@ -651,7 +714,7 @@ class SellerOrderStatusUpdateAPIView(APIView):
 
 
 class SellerAnalyticsAPIView(APIView):
-    permission_classes = [IsSellerRole]
+    permission_classes = [IsApprovedSeller]
 
     def get(self, request):
         suborders_qs = SellerSubOrder.objects.filter(seller=request.user).exclude(
@@ -696,7 +759,7 @@ class SellerAnalyticsAPIView(APIView):
 
 
 class SellerCustomerReviewsAPIView(APIView):
-    permission_classes = [IsSellerRole]
+    permission_classes = [IsApprovedSeller]
 
     def get(self, request):
         product_reviews = ProductReview.objects.filter(

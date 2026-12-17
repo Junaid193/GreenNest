@@ -5,17 +5,20 @@ import { authService } from '../api/authService';
 import { sellerService } from '../api/sellerService';
 import { useAuth } from '../context/AuthContext';
 import PhoneNumberInput from '../components/common/PhoneNumberInput';
-import { extractIndianMobileDigits, parseApiError, validateIndianMobileNumber } from '../utils/formatters';
-
-function formatCountdown(seconds) {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
+import { extractIndianMobileDigits, parseApiError } from '../utils/formatters';
+import {
+  buildSellerApplicationSubmission,
+  formatCountdown,
+  getOtpValidationError,
+  getResendRetryAfter,
+} from '../utils/sellerWorkflows';
 
 export default function SellerRegisterPage() {
-  const { login } = useAuth();
+  const { login, user, isAuthenticated, refreshProfile } = useAuth();
   const navigate = useNavigate();
+
+  const existingAccountApply = Boolean(isAuthenticated && user);
+  const hasSellerApplication = Boolean(user?.seller_status);
 
   const [step, setStep] = useState('register'); // 'register' | 'verify'
   const [form, setForm] = useState({
@@ -43,6 +46,18 @@ export default function SellerRegisterPage() {
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
 
+  // Prefill from the logged-in customer's account (email is read-only).
+  useEffect(() => {
+    if (!existingAccountApply || !user) return;
+    setForm((prev) => ({
+      ...prev,
+      email: user.email || '',
+      username: user.username || prev.username,
+      phone_number: prev.phone_number || extractIndianMobileDigits(user.phone_number || ''),
+      seller_name: prev.seller_name || (user.username ? user.username.replace(/[._-]+/g, ' ') : ''),
+    }));
+  }, [existingAccountApply, user]);
+
   useEffect(() => {
     if (step !== 'verify') return undefined;
     const timer = setInterval(() => {
@@ -61,50 +76,43 @@ export default function SellerRegisterPage() {
     setError('');
     setInfoMessage('');
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(form.email.trim())) {
-      setError('Please enter a valid email address.');
-      return;
-    }
-
-    const phoneCheck = validateIndianMobileNumber(form.phone_number);
-    if (!phoneCheck.valid) {
-      setError(phoneCheck.error);
-      return;
-    }
-
-    let normalizedBusinessPhone = '';
-    if ((form.business_phone || '').trim()) {
-      const bizPhoneCheck = validateIndianMobileNumber(form.business_phone);
-      if (!bizPhoneCheck.valid) {
-        setError(`Store support phone: ${bizPhoneCheck.error}`);
-        return;
-      }
-      normalizedBusinessPhone = bizPhoneCheck.normalized;
-    }
-
-    if (form.password.length < 8) {
-      setError('Password must be at least 8 characters long.');
+    const submission = buildSellerApplicationSubmission(form, {
+      existingAccountApply,
+      hasSellerApplication,
+      isEmailVerified: Boolean(user?.is_email_verified),
+    });
+    if (!submission.ok) {
+      setError(submission.error);
       return;
     }
 
     setSubmitting(true);
     try {
-      const data = await sellerService.registerSeller({
-        ...form,
-        username: form.username.trim(),
-        email: form.email.trim(),
-        phone_number: phoneCheck.normalized,
-        business_phone: normalizedBusinessPhone,
-      });
-      setRegisteredEmail(data.email || form.email.trim().toLowerCase());
+      const data = await sellerService.registerSeller(submission.payload);
+      if (existingAccountApply) {
+        await refreshProfile();
+        setInfoMessage(
+          data.message || 'Seller application submitted. It is pending administrator review.'
+        );
+        setStep('submitted');
+        return;
+      }
+
+      setRegisteredEmail(data.email || submission.registeredEmail);
       setExpirySeconds(data.expires_in_seconds ?? 300);
       setResendCooldown(data.resend_cooldown_seconds ?? 60);
       setOtp('');
       setInfoMessage(data.message || 'Verification code sent to your email.');
       setStep('verify');
     } catch (err) {
-      setError(parseApiError(err, 'Seller registration failed. Please check your details.'));
+      setError(
+        parseApiError(
+          err,
+          existingAccountApply
+            ? 'Could not submit your seller application.'
+            : 'Seller registration failed. Please check your details.'
+        )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -115,8 +123,9 @@ export default function SellerRegisterPage() {
     setError('');
     setInfoMessage('');
 
-    if (!/^\d{6}$/.test(otp.trim())) {
-      setError('Please enter the 6-digit numeric verification code.');
+    const otpError = getOtpValidationError(otp);
+    if (otpError) {
+      setError(otpError);
       return;
     }
 
@@ -150,9 +159,9 @@ export default function SellerRegisterPage() {
       setOtp('');
       setInfoMessage(data.message || 'A new 6-digit OTP has been sent.');
     } catch (err) {
-      const retryAfter = err?.response?.data?.retry_after;
+      const retryAfter = getResendRetryAfter(err);
       if (retryAfter) {
-        setResendCooldown(Number(retryAfter));
+        setResendCooldown(retryAfter);
       }
       setError(parseApiError(err, 'Could not resend verification code.'));
     } finally {
@@ -163,6 +172,33 @@ export default function SellerRegisterPage() {
   const inputClass =
     'mt-1.5 w-full rounded-xl border border-forest/15 bg-cream/40 px-4 py-2.5 text-sm text-ink focus:border-forest focus:bg-white focus:outline-none';
   const labelClass = 'block text-xs font-semibold uppercase tracking-wider text-muted';
+
+  if (step === 'submitted') {
+    return (
+      <div className="mx-auto flex max-w-md flex-col justify-center px-4 py-14 sm:px-6">
+        <div className="rounded-3xl border border-forest/10 bg-white p-8 shadow-sm text-center">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-700 text-cream">
+            <CheckCircle2 className="h-6 w-6" />
+          </span>
+          <h1 className="mt-4 font-display text-2xl font-semibold text-ink">Application submitted</h1>
+          <p className="mt-2 text-sm text-muted">{infoMessage}</p>
+          <p className="mt-3 text-sm text-muted">
+            You can keep shopping as a customer while an administrator reviews your seller application.
+          </p>
+          <div className="mt-6 flex flex-col gap-3">
+            <button
+              type="button"
+              onClick={() => navigate('/profile')}
+              className="rounded-full bg-forest py-2.5 text-sm font-semibold text-cream hover:bg-forest-dark"
+            >
+              Go to my profile
+            </button>
+            <Link to="/" className="text-sm font-semibold text-forest hover:underline">Continue shopping</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (step === 'verify') {
     return (
@@ -268,10 +304,17 @@ export default function SellerRegisterPage() {
             Partner with GreenNest
           </h1>
           <p className="mt-1.5 max-w-lg text-sm text-muted">
-            Open your botanical store on GreenNest. Once you verify your email, our admin team will
-            review and approve your nursery so you can start listing plants.
+            {existingAccountApply
+              ? 'Apply using your existing GreenNest account. Your account email will be used for seller communication and cannot be changed here.'
+              : 'Open your botanical store on GreenNest. Once you verify your email, our admin team will review and approve your nursery so you can start listing plants.'}
           </p>
         </div>
+
+        {existingAccountApply && hasSellerApplication && (
+          <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            A seller application already exists for this account (status: {user.seller_status}). You can track it from your profile.
+          </div>
+        )}
 
         {error && (
           <div
@@ -299,24 +342,26 @@ export default function SellerRegisterPage() {
               />
             </div>
 
-            <div>
-              <label htmlFor="seller-username" className={labelClass}>
-                Username *
-              </label>
-              <input
-                id="seller-username"
-                type="text"
-                required
-                value={form.username}
-                onChange={handleFieldChange('username')}
-                placeholder="e.g. leafhaven_nursery"
-                className={inputClass}
-              />
-            </div>
+            {!existingAccountApply && (
+              <div>
+                <label htmlFor="seller-username" className={labelClass}>
+                  Username *
+                </label>
+                <input
+                  id="seller-username"
+                  type="text"
+                  required
+                  value={form.username}
+                  onChange={handleFieldChange('username')}
+                  placeholder="e.g. leafhaven_nursery"
+                  className={inputClass}
+                />
+              </div>
+            )}
 
             <div>
               <label htmlFor="seller-email" className={labelClass}>
-                Email *
+                Email {existingAccountApply ? '(your account)' : '*'}
               </label>
               <input
                 id="seller-email"
@@ -325,8 +370,13 @@ export default function SellerRegisterPage() {
                 value={form.email}
                 onChange={handleFieldChange('email')}
                 placeholder="nursery@example.com"
-                className={inputClass}
+                readOnly={existingAccountApply}
+                disabled={existingAccountApply}
+                className={`${inputClass} ${existingAccountApply ? 'cursor-not-allowed bg-stone-100 text-muted' : ''}`}
               />
+              {existingAccountApply && (
+                <p className="mt-1.5 text-xs text-muted">This is your account email and cannot be changed here.</p>
+              )}
             </div>
 
             <div>
@@ -343,20 +393,22 @@ export default function SellerRegisterPage() {
               />
             </div>
 
-            <div className="sm:col-span-2">
-              <label htmlFor="seller-password" className={labelClass}>
-                Password (min 8 characters) *
-              </label>
-              <input
-                id="seller-password"
-                type="password"
-                required
-                minLength={8}
-                value={form.password}
-                onChange={handleFieldChange('password')}
-                className={inputClass}
-              />
-            </div>
+            {!existingAccountApply && (
+              <div className="sm:col-span-2">
+                <label htmlFor="seller-password" className={labelClass}>
+                  Password (min 8 characters) *
+                </label>
+                <input
+                  id="seller-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={form.password}
+                  onChange={handleFieldChange('password')}
+                  className={inputClass}
+                />
+              </div>
+            )}
 
             <div className="sm:col-span-2">
               <label htmlFor="seller-business-name" className={labelClass}>
@@ -479,19 +531,25 @@ export default function SellerRegisterPage() {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || (existingAccountApply && hasSellerApplication)}
             className="w-full rounded-full bg-forest py-3.5 text-sm font-semibold text-cream shadow-xs transition hover:bg-forest-dark disabled:opacity-60"
           >
-            {submitting ? 'Submitting application...' : 'Apply as Seller & Send OTP'}
+            {submitting
+              ? 'Submitting application...'
+              : existingAccountApply
+                ? 'Apply as Seller'
+                : 'Apply as Seller & Send OTP'}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-muted">
-          Already registered as a seller?{' '}
-          <Link to="/login" className="font-semibold text-forest hover:underline">
-            Sign in to Seller Hub
-          </Link>
-        </p>
+        {!existingAccountApply && (
+          <p className="mt-6 text-center text-sm text-muted">
+            Already registered as a seller?{' '}
+            <Link to="/login" className="font-semibold text-forest hover:underline">
+              Sign in to Seller Hub
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );

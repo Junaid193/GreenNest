@@ -1,6 +1,11 @@
 import apiClient from './client';
 
 export const authService = {
+  async getCsrf() {
+    const { data } = await apiClient.get('/auth/csrf/');
+    return data;
+  },
+
   async register(payload) {
     const { data } = await apiClient.post('/auth/register/', payload);
     return data;
@@ -28,6 +33,16 @@ export const authService = {
 
   async updateProfile(payload) {
     const { data } = await apiClient.patch('/auth/profile/', payload);
+    return data;
+  },
+
+  async logout() {
+    // Refresh token is in an HttpOnly cookie; CSRF header is attached by interceptor.
+    const { data } = await apiClient.post(
+      '/auth/logout/',
+      {},
+      { skipAuthRefresh: true }
+    );
     return data;
   },
 };
